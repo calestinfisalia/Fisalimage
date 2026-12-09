@@ -1,0 +1,260 @@
+.queue-page {
+  display: grid;
+  width: 100%;
+  gap: 22px;
+  margin: 0;
+  padding: 8px 0 42px;
+}
+
+.queue-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.queue-heading h1 {
+  margin: 18px 0 8px;
+  color: #f0f0e9;
+  font-size: 38px;
+  font-weight: 600;
+  letter-spacing: -1.2px;
+}
+
+.queue-heading p {
+  margin: 0;
+  color: #908d95;
+  font-size: 12px;
+}
+
+.queue-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.queue-heading-actions button,
+.queue-job-actions button {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid #333038;
+  border-radius: 7px;
+  background: #1b191e;
+  color: #cfcad8;
+  cursor: pointer;
+  font-size: 10px;
+}
+
+.queue-heading-actions button:disabled,
+.queue-job-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.queue-processing-state,
+.queue-status {
+  padding: 6px 9px;
+  border: 1px solid #333038;
+  border-radius: 999px;
+  color: #c2bfc9;
+  font-size: 9px;
+  text-transform: capitalize;
+}
+
+.queue-processing-state.processing,
+.queue-status.status-running {
+  border-color: #3f3456;
+  color: #b196e6;
+}
+
+.queue-processing-state.paused,
+.queue-status.status-queued {
+  border-color: #494434;
+  color: #d7c58c;
+}
+
+.queue-status.status-failed {
+  border-color: #58342f;
+  color: #e5a39b;
+}
+
+.queue-alert,
+.queue-recovery-note,
+.queue-empty {
+  display: grid;
+  gap: 7px;
+  padding: 15px 17px;
+  border: 1px solid #2f2c36;
+  border-radius: 9px;
+  background: #17151a;
+  color: #b3afba;
+  font-size: 11px;
+}
+
+.queue-alert {
+  border-color: #59332e;
+  color: #e7aaa1;
+}
+
+.queue-recovery-note {
+  border-color: #514a32;
+  color: #d7c58c;
+}
+
+.queue-empty {
+  min-height: 170px;
+  align-content: center;
+  justify-items: center;
+  text-align: center;
+}
+
+.queue-empty strong {
+  color: #e9e9e2;
+  font-size: 13px;
+}
+
+.queue-empty span {
+  color: #908d95;
+}
+
+.queue-sections {
+  display: grid;
+  gap: 22px;
+}
+
+.queue-section {
+  display: grid;
+  gap: 10px;
+}
+
+.queue-section h2 {
+  margin: 0;
+  color: #d7d2e1;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.queue-job-list {
+  display: grid;
+  gap: 10px;
+}
+
+.queue-job-card {
+  display: grid;
+  gap: 12px;
+  padding: 15px;
+  border: 1px solid #28262d;
+  border-radius: 9px;
+  background: linear-gradient(145deg, #19181c, #151417);
+}
+
+.queue-job-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.queue-job-heading > div {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+
+.queue-job-heading strong {
+  overflow: hidden;
+  color: #e8e9e2;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-job-heading > div > span {
+  overflow: hidden;
+  color: #9f93b8;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.queue-job-settings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 18px;
+  color: #908d95;
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.queue-job-loras {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: #a58ed2;
+  font-size: 9px;
+}
+
+.queue-job-loras strong {
+  color: #8a8593;
+}
+
+.queue-job-estimate {
+  color: #968fa3;
+  font-size: 9px;
+}
+
+.queue-job-progress {
+  display: grid;
+  gap: 7px;
+}
+
+.queue-progress-copy {
+  display: flex;
+  justify-content: space-between;
+  color: #aaa6b3;
+  font-size: 9px;
+}
+
+.queue-progress-track {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #28252d;
+}
+
+.queue-progress-track > div {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #8461ca, #ae8def);
+  transition: width 180ms ease;
+}
+
+.queue-job-error {
+  margin: 0;
+  color: #e5a39b;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.queue-job-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.queue-job-actions button {
+  min-height: 29px;
+  padding: 0 9px;
+  font-size: 9px;
+}
+
+@media (max-width: 900px) {
+  .queue-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .queue-heading-actions {
+    flex-wrap: wrap;
+  }
+}
