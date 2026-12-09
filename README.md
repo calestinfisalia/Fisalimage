@@ -369,6 +369,22 @@ driver, a small CUDA allocation test, VRAM and system memory. Development
 diagnostics do not require a runtime manifest; installed diagnostics require
 manifest schema 1 and the exact application lock.
 
+### Windows desktop packages
+
+Run `npm run tauri build` on Windows to produce an NSIS setup executable and an
+MSI installer under `src-tauri\target\release\bundle\`. NSIS is the suggested
+default for most users; MSI is available for managed deployments. The bundle
+includes the FastAPI source and runtime lock, but never includes Python/PyTorch,
+checkpoints, LoRAs, Gallery images, or local databases. The user downloads the
+managed runtime after accepting the first-run prompt and chooses models in the
+app.
+
+Tauri does not provide a native portable Windows target. A portable ZIP must
+include the release executable, its `_up_\backend\` resources, and a writable
+`portable-data\` directory beside the executable. The app stores runtime and
+user data there when that directory exists. Portable users also need the
+Microsoft WebView2 Runtime available on Windows.
+
 ### Textual Inversion / Embeddings
 
 SD 1.5 Textual Inversion embeddings can be imported as `.safetensors` files
@@ -430,8 +446,8 @@ download and RTX 5060 desktop inference. Current download recovery tests use
 mocked provider responses plus a local HTTP server for real Range/If-Range
 requests; provider-specific pause/resume across a full live transfer is not
 claimed. Migration recovery tests use real local files and SQLite with a
-simulated interrupted journal. Installer/runtime packaging remains a future
-milestone.
+simulated interrupted journal. Windows NSIS/MSI package generation is
+configured; code signing and release hosting are not configured.
 Generation queue and batch execution tests use a fake inference engine; real
 RTX 5060 execution through the Queue desktop page remains a separate
 hardware-validation step.
