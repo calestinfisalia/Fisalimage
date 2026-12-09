@@ -22,6 +22,7 @@ const BACKEND_RUNTIME_API_VERSION: u32 = 1;
 const ESTIMATED_DISK_BYTES: u64 = 12 * 1024 * 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct ProvisionStatus {
     pub job_id: String,
     pub status: String,
