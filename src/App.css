@@ -808,6 +808,8 @@ button:focus-visible {
 
 .runtime-setup-dialog {
   width: min(100%, 520px);
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
   padding: 30px;
   border: 1px solid #3b3657;
   border-radius: 18px;
@@ -820,6 +822,41 @@ button:focus-visible {
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 1.5px;
+}
+
+.runtime-setup-steps {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 18px;
+  color: #777587;
+  font-size: 10px;
+}
+
+.runtime-setup-steps > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.runtime-setup-steps > span:first-letter {
+  color: #777587;
+}
+
+.runtime-setup-steps > span.active,
+.runtime-setup-steps > span.complete {
+  color: #b7a9ff;
+}
+
+.runtime-setup-steps > span > span {
+  color: #aaa9ba;
+}
+
+.runtime-setup-steps > i {
+  height: 1px;
+  flex: 1;
+  background: #343343;
 }
 
 .runtime-setup-dialog h1 {
@@ -858,6 +895,16 @@ button:focus-visible {
   line-height: 1.5;
 }
 
+.runtime-setup-list code,
+.runtime-log-view > code {
+  display: block;
+  overflow-wrap: anywhere;
+  color: #a9a5c0;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
 .runtime-setup-list > span,
 .runtime-setup-progress > span {
   color: #858496;
@@ -867,6 +914,110 @@ button:focus-visible {
 .runtime-setup-progress {
   border-color: #49416d;
   background: #1b1927;
+}
+
+.runtime-setup-progress {
+  gap: 12px;
+}
+
+.runtime-download-list {
+  display: grid;
+  gap: 10px;
+}
+
+.runtime-download-item,
+.runtime-total-progress {
+  display: grid;
+  gap: 7px;
+  padding: 12px;
+  border: 1px solid #343247;
+  border-radius: 10px;
+  background: rgb(8 8 14 / 24%);
+}
+
+.runtime-total-progress {
+  border-color: #554981;
+  background: rgb(142 122 245 / 7%);
+}
+
+.runtime-download-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: #e4e1f1;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.runtime-download-heading > span:last-child {
+  flex: 0 0 auto;
+  color: #b7a9ff;
+  font-variant-numeric: tabular-nums;
+}
+
+.runtime-download-track {
+  height: 7px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: #302e3b;
+}
+
+.runtime-download-track > span {
+  display: block;
+  height: 100%;
+  min-width: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #9278ff, #678cf5);
+  transition: width 220ms ease;
+}
+
+.runtime-download-track.indeterminate > span {
+  width: 35%;
+  animation: runtime-download-sweep 1.15s ease-in-out infinite alternate;
+}
+
+@keyframes runtime-download-sweep {
+  from { transform: translateX(0); }
+  to { transform: translateX(185%); }
+}
+
+.runtime-download-detail {
+  color: #9896a9;
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.runtime-log-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.runtime-log-view {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid #343247;
+  border-radius: 10px;
+  background: #0b0c11;
+}
+
+.runtime-log-view pre {
+  max-height: 180px;
+  overflow: auto;
+  margin: 0;
+  color: #c3c0d0;
+  font: 10px/1.55 ui-monospace, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.runtime-setup-ready {
+  margin-left: auto;
+  color: #b7a9ff;
+  font-size: 12px;
 }
 
 .runtime-setup-error {

@@ -37,6 +37,20 @@ interface RuntimeProvisionStatus {
   message: string;
   downloadedBytes: number;
   totalBytes: number;
+  downloads: RuntimeDownloadProgress[];
+}
+
+interface RuntimeDownloadProgress {
+  id: string;
+  fileName: string;
+  status: string;
+  downloadedBytes: number;
+  totalBytes: number;
+}
+
+interface RuntimeLogSnapshot {
+  path: string;
+  contents: string;
 }
 
 type FavoriteStyle = "anime" | "fantasy" | "realistic" | "3d" | "none" | null;
@@ -69,8 +83,38 @@ function isRuntimeProvisionStatus(value: unknown): value is RuntimeProvisionStat
     typeof status.step === "string" &&
     typeof status.message === "string" &&
     typeof status.downloadedBytes === "number" &&
-    typeof status.totalBytes === "number"
+    typeof status.totalBytes === "number" &&
+    Array.isArray(status.downloads) &&
+    status.downloads.every((file) => typeof file === "object" && file !== null &&
+      typeof (file as Record<string, unknown>).id === "string" &&
+      typeof (file as Record<string, unknown>).fileName === "string" &&
+      typeof (file as Record<string, unknown>).status === "string" &&
+      typeof (file as Record<string, unknown>).downloadedBytes === "number" &&
+      typeof (file as Record<string, unknown>).totalBytes === "number")
   );
+}
+
+function downloadPercent(file: RuntimeDownloadProgress): number {
+  return file.totalBytes > 0 ? Math.min(100, Math.round((file.downloadedBytes / file.totalBytes) * 100)) : 0;
+}
+
+function overallRuntimePercent(runtime: RuntimeProvisionStatus): number {
+  if (runtime.status === "complete" || runtime.status === "completed") return 100;
+  const filePercent = (id: string) => downloadPercent(runtime.downloads.find((file) => file.id === id) ?? {
+    id, fileName: "", status: "pending", downloadedBytes: 0, totalBytes: 0,
+  });
+  const milestones: Record<string, number> = {
+    disk_space: 1, cpython: 2, torch_wheel: 14, extract_cpython: 72,
+    virtual_environment: 76, ensurepip: 80, torch: 84, dependencies: 90,
+    hashes: 95, validation: 98, atomic_pointer: 99,
+  };
+  if (runtime.step === "cpython") return Math.round(2 + filePercent("cpython") * 0.12);
+  if (runtime.step === "torch_wheel") return Math.round(14 + filePercent("torch") * 0.58);
+  return milestones[runtime.step] ?? 0;
+}
+
+function formatRuntimeBytes(bytes: number): string {
+  return bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB` : `${(bytes / 1024 ** 2).toFixed(0)} MB`;
 }
 
 function isHealthResponse(value: unknown): value is HealthResponse {
@@ -148,6 +192,10 @@ function App() {
   const [hardwareExpanded, setHardwareExpanded] = useState(false);
   const [modelLibraryRevision, setModelLibraryRevision] = useState(0);
   const [showRuntimePrompt, setShowRuntimePrompt] = useState(false);
+  const [runtimeSetupStep, setRuntimeSetupStep] = useState<"intro" | "components" | "progress">("intro");
+  const [runtimeDataDirectory, setRuntimeDataDirectory] = useState("");
+  const [runtimeLog, setRuntimeLog] = useState<RuntimeLogSnapshot | null>(null);
+  const [runtimeLogOpen, setRuntimeLogOpen] = useState(false);
   const [favoriteStyle, setFavoriteStyle] = useState<FavoriteStyle>(readFavoriteStyle);
   const [styleChoice, setStyleChoice] = useState<Exclude<FavoriteStyle, "none" | null> | "">("");
   const [showStyleSetup, setShowStyleSetup] = useState(false);
@@ -221,7 +269,7 @@ function App() {
           setConnection({
             phase: "error",
             message:
-              "Open Fisalia Image Studio in its desktop app to start the local runtime.",
+              "Open Fisalimage in its desktop app to start the local runtime.",
           });
         }
         return;
@@ -244,7 +292,8 @@ function App() {
             .then((value) => {
               if (typeof value !== "object" || value === null) return;
               const diagnostics = value as Record<string, unknown>;
-              if (diagnostics.mode === "installed" && diagnostics.status === "runtime_missing") {
+              if (diagnostics.mode === "installed" && ["runtime_missing", "runtime_corrupted", "dependency_mismatch"].includes(String(diagnostics.status))) {
+                setRuntimeSetupStep("intro");
                 setShowRuntimePrompt(true);
               }
             })
@@ -292,6 +341,13 @@ function App() {
   }, [setConnection]);
 
   useEffect(() => {
+    if (!showRuntimePrompt) return;
+    void invoke<string>("runtime_data_directory")
+      .then(setRuntimeDataDirectory)
+      .catch(() => setRuntimeDataDirectory("Application installation folder\\data"));
+  }, [showRuntimePrompt]);
+
+  useEffect(() => {
     if (!runtimeProvision || !["running", "cancelling"].includes(runtimeProvision.status)) return;
     const timer = window.setInterval(() => {
       void invoke<unknown>("runtime_provision_status")
@@ -302,6 +358,22 @@ function App() {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [runtimeProvision?.status]);
+
+  useEffect(() => {
+    if (!runtimeLogOpen || runtimeSetupStep !== "progress") return;
+    const refresh = () => {
+      void invoke<unknown>("runtime_provision_log").then((value) => {
+        if (typeof value === "object" && value !== null &&
+          typeof (value as Record<string, unknown>).path === "string" &&
+          typeof (value as Record<string, unknown>).contents === "string") {
+          setRuntimeLog(value as RuntimeLogSnapshot);
+        }
+      }).catch(() => undefined);
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 1500);
+    return () => window.clearInterval(timer);
+  }, [runtimeLogOpen, runtimeSetupStep]);
 
   const startBackendAfterProvision = useCallback(async () => {
     if (backendRestartRequested.current) return;
@@ -321,11 +393,12 @@ function App() {
   }, [setConnection]);
 
   useEffect(() => {
-    if (runtimeProvision?.status !== "completed" || backendRestartRequested.current) return;
+    if (!(["completed", "complete"].includes(runtimeProvision?.status ?? "")) || backendRestartRequested.current) return;
     void startBackendAfterProvision();
   }, [runtimeProvision?.status, startBackendAfterProvision]);
 
   const installRuntime = async () => {
+    setRuntimeSetupStep("progress");
     setRuntimeActionError(null);
     backendRestartRequested.current = false;
     try {
@@ -334,6 +407,21 @@ function App() {
         throw new Error("The desktop host returned an invalid runtime setup status.");
       }
       setRuntimeProvision(value);
+    } catch (error) {
+      setRuntimeActionError(describeError(error));
+    }
+  };
+
+  const loadRuntimeLog = async () => {
+    try {
+      const value = await invoke<unknown>("runtime_provision_log");
+      if (typeof value !== "object" || value === null ||
+        typeof (value as Record<string, unknown>).path !== "string" ||
+        typeof (value as Record<string, unknown>).contents !== "string") {
+        throw new Error("The desktop host returned an invalid runtime log.");
+      }
+      setRuntimeLog(value as RuntimeLogSnapshot);
+      setRuntimeLogOpen(true);
     } catch (error) {
       setRuntimeActionError(describeError(error));
     }
@@ -353,10 +441,10 @@ function App() {
     <div className={`app-shell min-h-screen${compactPageHeader ? " is-scrolled" : ""}`}>
       <aside className="sidebar">
         <div className="brand">
-          <img className="brand-mark" src={appIcon} alt="Fisalia Image Studio" />
+          <img className="brand-mark" src={appIcon} alt="Fisalimage" />
           <div className="brand-copy">
-            <span className="brand-name">fisalia</span>
-            <span className="brand-caption">IMAGE STUDIO</span>
+            <span className="brand-name">Fisalimage</span>
+            <span className="brand-caption">AI IMAGE GENERATOR</span>
           </div>
         </div>
 
@@ -520,55 +608,107 @@ function App() {
             role="dialog"
           >
             <div className="runtime-setup-eyebrow">FIRST RUN SETUP</div>
-            <h1 id="runtime-setup-title">Runtime belum terpasang</h1>
-            <p>
-              Fisalia membutuhkan Python dan paket inference lokal untuk menjalankan backend.
-              Ingin mengunduh dan memasangnya sekarang?
-            </p>
-            <div className="runtime-setup-list">
-              <strong>Komponen yang akan dipasang</strong>
-              <ul>
-                <li>CPython 3.14.10 x64</li>
-                <li>PyTorch 2.11.0 dengan CUDA 12.8</li>
-                <li>Diffusers 0.43.0 dan Transformers 5.26.0</li>
-                <li>Accelerate 1.16.0, PEFT 0.22.0, dan paket backend yang dipatok</li>
-              </ul>
-              <span>Perlu sekitar 12 GB ruang kosong. File runtime disimpan di folder data aplikasi.</span>
+            <div className="runtime-setup-steps" aria-label="Runtime setup steps">
+              <span className={runtimeSetupStep === "intro" ? "active" : "complete"}>1 <span>Runtime</span></span>
+              <i />
+              <span className={runtimeSetupStep === "components" ? "active" : runtimeSetupStep === "progress" ? "complete" : ""}>2 <span>Components</span></span>
+              <i />
+              <span className={runtimeSetupStep === "progress" ? "active" : ""}>3 <span>Install</span></span>
             </div>
-            {runtimeProvision && runtimeProvision.status !== "idle" && (
-              <div className="runtime-setup-progress" role="status">
-                <strong>{runtimeProvision.message}</strong>
-                <span>{runtimeProvision.phase} · {runtimeProvision.step}</span>
-                {runtimeProvision.totalBytes > 0 && (
-                  <span>
-                    Unduhan: {(runtimeProvision.downloadedBytes / 1024 ** 2).toFixed(0)} / {(
-                      runtimeProvision.totalBytes / 1024 ** 2
-                    ).toFixed(0)} MB
-                  </span>
+            {runtimeSetupStep === "intro" ? (
+              <>
+                <h1 id="runtime-setup-title">Runtime is not installed</h1>
+                <p>Fisalimage needs a local Python runtime and inference packages to run image generation. Setup downloads these files to the application data folder on the same drive as the installation when that folder is writable.</p>
+                <div className="runtime-setup-list">
+                  <strong>Setup overview</strong>
+                  <span>About 12 GB of free disk space is required. You can review the components before starting.</span>
+                  <code>{runtimeDataDirectory || "Checking application data folder?"}</code>
+                </div>
+                {runtimeActionError && <div className="runtime-setup-error" role="alert">{runtimeActionError}</div>}
+                <div className="runtime-setup-actions">
+                  <button className="runtime-setup-secondary" onClick={() => setShowRuntimePrompt(false)} type="button">Not now</button>
+                  <button className="runtime-setup-primary" onClick={() => setRuntimeSetupStep("components")} type="button">Next</button>
+                </div>
+              </>
+            ) : runtimeSetupStep === "components" ? (
+              <>
+                <h1 id="runtime-setup-title">Review runtime components</h1>
+                <p>These pinned components provide the local image generation backend.</p>
+                <div className="runtime-setup-list">
+                  <strong>Components to be installed</strong>
+                  <ul>
+                    <li>CPython 3.14.10 x64</li>
+                    <li>PyTorch 2.11.0 with CUDA 12.8</li>
+                    <li>Diffusers 0.43.0 and Transformers 5.26.0</li>
+                    <li>Accelerate 1.16.0, PEFT 0.22.0, and pinned backend packages</li>
+                  </ul>
+                  <span>About 12 GB of free disk space is required.</span>
+                  <code>{runtimeDataDirectory || "Checking application data folder?"}</code>
+                </div>
+                {runtimeActionError && <div className="runtime-setup-error" role="alert">{runtimeActionError}</div>}
+                <div className="runtime-setup-actions">
+                  <button className="runtime-setup-secondary" onClick={() => setRuntimeSetupStep("intro")} type="button">Back</button>
+                  <button className="runtime-setup-primary" onClick={() => void installRuntime()} type="button">Download and install</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <h1 id="runtime-setup-title">Downloading and installing</h1>
+                <p>Setup runs in the background. Download and installation details are shown below.</p>
+                {runtimeProvision && (
+                  <div className="runtime-setup-progress" role="status" aria-live="polite">
+                    <strong>{runtimeProvision.message}</strong>
+                    <div className="runtime-download-list">
+                      {runtimeProvision.downloads.map((file) => {
+                        const percent = downloadPercent(file);
+                        const label = file.id === "cpython" ? "CPython 3.14.10 (Windows x64)" : file.id === "torch" ? "PyTorch 2.11.0 + CUDA 12.8" : file.fileName;
+                        const stateLabel = file.status === "completed" ? "Downloaded" : file.status === "downloading" ? "Downloading" : file.status === "failed" ? "Failed" : file.status === "cancelled" ? "Cancelled" : "Waiting";
+                        return (
+                          <div className="runtime-download-item" key={file.id}>
+                            <div className="runtime-download-heading"><span>{label}</span><span>{file.totalBytes > 0 ? `${percent}%` : stateLabel}</span></div>
+                            <div className={`runtime-download-track${file.totalBytes === 0 && file.status === "downloading" ? " indeterminate" : ""}`} role="progressbar" aria-label={`${label} download progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={file.totalBytes > 0 ? percent : undefined}>
+                              <span style={{ width: `${file.totalBytes > 0 ? percent : file.status === "downloading" ? 35 : 0}%` }} />
+                            </div>
+                            <span className="runtime-download-detail">{stateLabel}{file.totalBytes > 0 ? ` ? ${formatRuntimeBytes(file.downloadedBytes)} / ${formatRuntimeBytes(file.totalBytes)}` : ` ? ${file.fileName}`}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="runtime-total-progress">
+                      <div className="runtime-download-heading"><strong>Overall setup progress</strong><span>{overallRuntimePercent(runtimeProvision)}%</span></div>
+                      <div className="runtime-download-track" role="progressbar" aria-label="Overall runtime setup progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={overallRuntimePercent(runtimeProvision)}>
+                        <span style={{ width: `${overallRuntimePercent(runtimeProvision)}%` }} />
+                      </div>
+                      <span className="runtime-download-detail">{runtimeProvision.phase} ? {runtimeProvision.step}</span>
+                    </div>
+                  </div>
                 )}
-              </div>
+                {runtimeActionError && <div className="runtime-setup-error" role="alert">{runtimeActionError}</div>}
+                <div className="runtime-log-actions">
+                  <button className="runtime-setup-secondary" onClick={() => runtimeLogOpen ? setRuntimeLogOpen(false) : void loadRuntimeLog()} type="button">{runtimeLogOpen ? "Hide setup log" : "Show setup log"}</button>
+                  {runtimeLogOpen && <button className="runtime-setup-secondary" onClick={() => void loadRuntimeLog()} type="button">Refresh log</button>}
+                </div>
+                {runtimeLogOpen && runtimeLog && (
+                  <div className="runtime-log-view">
+                    <code>{runtimeLog.path}</code>
+                    <pre>{runtimeLog.contents || "Setup log is empty."}</pre>
+                  </div>
+                )}
+                <div className="runtime-setup-actions">
+                  {runtimeProvision?.status === "running" || runtimeProvision?.status === "cancelling" ? (
+                    <button className="runtime-setup-secondary" disabled={runtimeProvision.status === "cancelling"} onClick={() => void cancelRuntimeInstall()} type="button">{runtimeProvision.status === "cancelling" ? "Cancelling?" : "Cancel setup"}</button>
+                  ) : runtimeProvision?.status === "complete" || runtimeProvision?.status === "completed" ? (
+                    runtimeStarting ? (
+                      <span className="runtime-setup-ready">Starting backend...</span>
+                    ) : (
+                      <button className="runtime-setup-primary" onClick={() => void startBackendAfterProvision()} type="button">Start backend</button>
+                    )
+                  ) : runtimeProvision?.status === "failed" || runtimeProvision?.status === "interrupted" || runtimeProvision?.status === "cancelled" ? (
+                    <button className="runtime-setup-primary" onClick={() => void installRuntime()} type="button">Try again</button>
+                  ) : null}
+                </div>
+              </>
             )}
-            {runtimeActionError && <div className="runtime-setup-error" role="alert">{runtimeActionError}</div>}
-            <div className="runtime-setup-actions">
-              {runtimeProvision?.status === "running" || runtimeProvision?.status === "cancelling" ? (
-                <button className="runtime-setup-secondary" disabled={runtimeProvision.status === "cancelling"} onClick={() => void cancelRuntimeInstall()} type="button">
-                  Batalkan
-                </button>
-              ) : runtimeStarting ? (
-                <button className="runtime-setup-primary" disabled type="button">Menyalakan backend…</button>
-              ) : runtimeProvision?.status === "completed" ? (
-                <button className="runtime-setup-primary" onClick={() => void startBackendAfterProvision()} type="button">
-                  Coba jalankan backend lagi
-                </button>
-              ) : (
-                <>
-                  <button className="runtime-setup-secondary" onClick={() => setShowRuntimePrompt(false)} type="button">Nanti</button>
-                  <button className="runtime-setup-primary" onClick={() => void installRuntime()} type="button">
-                    {runtimeProvision?.status === "failed" || runtimeProvision?.status === "interrupted" ? "Coba lagi" : "Install runtime"}
-                  </button>
-                </>
-              )}
-            </div>
           </section>
         </div>
       )}

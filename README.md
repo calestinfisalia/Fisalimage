@@ -1,6 +1,6 @@
-# Fisalia Image Studio
+# Fisalimage
 
-Fisalia Image Studio is a local-first desktop application built with Tauri 2,
+Fisalimage is a local-first desktop application built with Tauri 2,
 React, TypeScript, and a Python/FastAPI service. The current Windows build
 provides a managed local API, Safetensors Model Library, native Stable
 Diffusion 1.5 and SDXL generation, provider-backed Model Hub discovery and
@@ -103,13 +103,13 @@ afterward the persistent in-app setting is authoritative. `FISALIA_APP_DATA_DIR`
 can override the app-data directory used by the backend (normally managed by
 Tauri).
 
-For a portable development or packaged copy, place a `portable-data` directory
-beside the repository or desktop executable. The application stores its
-database, models, gallery, managed Python runtime, and runtime downloads under
-that directory (`app-data`, `runtime`, and `temp`). Set
-`FISALIA_PORTABLE_DATA_DIR` to use a different data root. When no portable
-directory is present, installed builds keep using the standard per-user
-Windows locations.
+Packaged Windows builds keep application data in a `data` directory beside the
+installed executable when that folder is writable. Database, models, Gallery,
+managed Python runtime, and temporary runtime files stay under that root
+(`app-data`, `runtime`, and `temp`). If the install folder is not writable, the
+app falls back to its per-user Windows data directory. Set `FISALIA_DATA_DIR`
+to choose a data root explicitly. Existing `portable-data` folders and the
+`FISALIA_PORTABLE_DATA_DIR` override remain recognized for compatibility.
 
 Safetensors headers are inspected as bounded JSON; tensor data is neither
 deserialized nor loaded into memory. The manager rejects malformed or
@@ -326,9 +326,10 @@ npm run tauri dev
 ```
 
 On Windows, `run.bat` is the source-development launcher. It runs `npm ci`
-automatically on the first launch and selects the portable managed Python
-runtime flow; if that runtime is missing, the app asks before downloading it.
-Runtime files and app data stay under the ignored `portable-data\` folder.
+automatically on the first launch and selects the managed Python runtime flow;
+if that runtime is missing, the app asks before downloading it. New source
+data uses the ignored `data\` folder. An existing `portable-data\` folder is
+kept in use to avoid moving or duplicating existing models and runtime files.
 Models and LoRAs are never bundled or downloaded automatically: import them in
 Model Library or choose them from Model Hub after startup. A source checkout
 still requires Node.js 20.19+, Rust stable, and Microsoft C++ Build Tools to
@@ -340,11 +341,11 @@ The selected interpreter must have the packages in
 the requirements file as shown above to ensure a CUDA-capable build is used.
 
 Development mode retains its repository environment and interpreter override.
-Installed mode reads
-`%LOCALAPPDATA%\Fisalia\FisaImage\Runtime\active-runtime.json`, validates the
-referenced versioned runtime and never falls back to a globally installed
-Python. Milestone 9.1 discovery and diagnostics are complete. Milestone 9.2
-adds explicit managed-runtime provisioning for Windows x64.
+Installed mode reads the versioned runtime under the installation's `data\`
+folder when writable (otherwise under the per-user Windows data directory),
+validates it, and never falls back to a globally installed Python. Milestone
+9.1 discovery and diagnostics are complete. Milestone 9.2 adds explicit
+managed-runtime provisioning for Windows x64.
 
 In Settings, the Runtime diagnostics panel can download the official CPython
 3.14.10 x64 distribution, create an isolated venv, install the pinned
@@ -352,12 +353,13 @@ CUDA-enabled PyTorch 2.11.0 wheel and exact dependency lock, validate the
 runtime manifest and CUDA hardware, and atomically activate the new version.
 Provisioning preserves the current active runtime until the replacement passes
 health validation. Cancelled or interrupted installations remain incomplete and
-are never activated. Temporary downloads are kept under
-`%LOCALAPPDATA%\Fisalia\FisaImage\Temp\downloads`.
+are never activated. Temporary runtime downloads stay in the same application
+data root.
 
 The desktop first-run prompt offers managed-runtime provisioning when the
 installed runtime is missing. The `run.bat` source launcher opts into this
-managed runtime under `portable-data\runtime`; ordinary `npm run tauri dev`
+managed runtime under `data\runtime` (or an existing legacy
+`portable-data\runtime`); ordinary `npm run tauri dev`
 continues to use the repository `.venv` or the configured development Python.
 The runtime is downloaded only after the user chooses Install. NSIS packaging
 and a standalone end-user release are not included in this source repository.

@@ -39,7 +39,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(
-    title="Fisalia Image Studio Backend",
+    title="Fisalimage Local Backend",
     version="0.1.0",
     docs_url=None,
     redoc_url=None,

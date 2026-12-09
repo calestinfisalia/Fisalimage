@@ -83,6 +83,49 @@ interface GeneratePageProps {
 }
 
 const terminalStatuses: JobStatus[] = ["completed", "failed", "cancelled"];
+const GENERATION_PREFERENCES_KEY = "fisalia.generation-preferences.v1";
+
+interface GenerationPreferences {
+  modelId: string;
+  prompt: string;
+  negativePrompt: string;
+  width: string;
+  height: string;
+  memoryProfile: MemoryProfile;
+  steps: string;
+  batchSize: string;
+  guidanceScale: string;
+  randomSeed: boolean;
+  seed: string;
+  scheduler: SchedulerName;
+  selectedVaeId: string;
+  selectedLoras: SelectedLoRA[];
+  selectedEmbeddings: SelectedEmbedding[];
+  generationMode: "text2img" | "img2img";
+  denoisingStrength: string;
+  imageAspectRatio: ImageAspectRatio;
+  imageLongEdge: string;
+}
+
+function readGenerationPreferences(): Partial<GenerationPreferences> {
+  try {
+    const raw = window.localStorage.getItem(GENERATION_PREFERENCES_KEY);
+    if (!raw) return {};
+    const value: unknown = JSON.parse(raw);
+    if (typeof value !== "object" || value === null) return {};
+    const saved = value as Partial<GenerationPreferences>;
+    return {
+      ...saved,
+      // Input images are temporary app assets and aren't persisted with preferences.
+      generationMode: saved.generationMode === "img2img" ? "text2img" : saved.generationMode,
+      selectedLoras: Array.isArray(saved.selectedLoras) ? saved.selectedLoras : [],
+      selectedEmbeddings: Array.isArray(saved.selectedEmbeddings) ? saved.selectedEmbeddings : [],
+    };
+  } catch {
+    return {};
+  }
+}
+
 const schedulers: SchedulerName[] = ["DPM++ 2M", "Euler", "Euler A", "DDIM"];
 const imageAspectRatios: { value: ImageAspectRatio; label: string }[] = [
   { value: "source", label: "Match input" },
@@ -94,7 +137,7 @@ const imageAspectRatios: { value: ImageAspectRatio; label: string }[] = [
   { value: "16:9", label: "Wide · 16:9" },
   { value: "9:16", label: "Tall · 9:16" },
 ];
-const imageLongEdges = [512, 640, 768, 896, 1024, 1152, 1280];
+const imageLongEdges = [512, 640, 768, 896, 1024, 1152, 1280, 1536, 1920];
 const promptPresets = [
   {
     id: "anime",
@@ -499,37 +542,38 @@ export function GeneratePage({
   promptDraft,
   onPromptDraftApplied,
 }: GeneratePageProps) {
+  const [savedPreferences] = useState(readGenerationPreferences);
   const [models, setModels] = useState<ModelSummary[]>([]);
   const [loras, setLoras] = useState<ModelSummary[]>([]);
   const [embeddings, setEmbeddings] = useState<ModelSummary[]>([]);
   const [vaes, setVaes] = useState<ModelSummary[]>([]);
-  const [selectedLoras, setSelectedLoras] = useState<SelectedLoRA[]>([]);
+  const [selectedLoras, setSelectedLoras] = useState<SelectedLoRA[]>(savedPreferences.selectedLoras ?? []);
   const [selectedEmbeddings, setSelectedEmbeddings] =
-    useState<SelectedEmbedding[]>([]);
-  const [selectedVaeId, setSelectedVaeId] = useState("");
+    useState<SelectedEmbedding[]>(savedPreferences.selectedEmbeddings ?? []);
+  const [selectedVaeId, setSelectedVaeId] = useState(savedPreferences.selectedVaeId ?? "");
   const [system, setSystem] = useState<GenerationSystem | null>(null);
-  const [selectedModelId, setSelectedModelId] = useState("");
-  const [prompt, setPrompt] = useState("");
-  const [negativePrompt, setNegativePrompt] = useState("");
-  const [width, setWidth] = useState("512");
-  const [height, setHeight] = useState("512");
+  const [selectedModelId, setSelectedModelId] = useState(savedPreferences.modelId ?? "");
+  const [prompt, setPrompt] = useState(savedPreferences.prompt ?? "");
+  const [negativePrompt, setNegativePrompt] = useState(savedPreferences.negativePrompt ?? "");
+  const [width, setWidth] = useState(savedPreferences.width ?? "512");
+  const [height, setHeight] = useState(savedPreferences.height ?? "512");
   const [memoryProfile, setMemoryProfile] =
-    useState<MemoryProfile>("balanced");
-  const [steps, setSteps] = useState("25");
-  const [batchSize, setBatchSize] = useState("1");
-  const [guidanceScale, setGuidanceScale] = useState("7");
-  const [randomSeed, setRandomSeed] = useState(true);
-  const [seed, setSeed] = useState("0");
-  const [scheduler, setScheduler] = useState<SchedulerName>("DPM++ 2M");
+    useState<MemoryProfile>(savedPreferences.memoryProfile ?? "balanced");
+  const [steps, setSteps] = useState(savedPreferences.steps ?? "25");
+  const [batchSize, setBatchSize] = useState(savedPreferences.batchSize ?? "1");
+  const [guidanceScale, setGuidanceScale] = useState(savedPreferences.guidanceScale ?? "7");
+  const [randomSeed, setRandomSeed] = useState(savedPreferences.randomSeed ?? true);
+  const [seed, setSeed] = useState(savedPreferences.seed ?? "0");
+  const [scheduler, setScheduler] = useState<SchedulerName>(savedPreferences.scheduler ?? "DPM++ 2M");
   const [selectedPromptPreset, setSelectedPromptPreset] = useState<string | null>(null);
   const [generationMode, setGenerationMode] =
-    useState<"text2img" | "img2img">("text2img");
-  const [denoisingStrength, setDenoisingStrength] = useState("0.55");
+    useState<"text2img" | "img2img">(savedPreferences.generationMode ?? "text2img");
+  const [denoisingStrength, setDenoisingStrength] = useState(savedPreferences.denoisingStrength ?? "0.55");
   const [inputImage, setInputImage] = useState<InputImageAsset | null>(null);
   const [isDraggingInput, setIsDraggingInput] = useState(false);
   const [selectedImagePreset, setSelectedImagePreset] = useState<string | null>(null);
-  const [imageAspectRatio, setImageAspectRatio] = useState<ImageAspectRatio>("source");
-  const [imageLongEdge, setImageLongEdge] = useState("512");
+  const [imageAspectRatio, setImageAspectRatio] = useState<ImageAspectRatio>(savedPreferences.imageAspectRatio ?? "source");
+  const [imageLongEdge, setImageLongEdge] = useState(savedPreferences.imageLongEdge ?? "512");
   const [activeJob, setActiveJob] = useState<GenerationJob | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -575,6 +619,35 @@ export function GeneratePage({
     generationMode === "text2img" && imageAspectRatio === "source"
       ? "1:1"
       : imageAspectRatio;
+
+  useEffect(() => {
+    const preferences: GenerationPreferences = {
+      modelId: selectedModelId,
+      prompt,
+      negativePrompt,
+      width,
+      height,
+      memoryProfile,
+      steps,
+      batchSize,
+      guidanceScale,
+      randomSeed,
+      seed,
+      scheduler,
+      selectedVaeId,
+      selectedLoras,
+      selectedEmbeddings,
+      generationMode,
+      denoisingStrength,
+      imageAspectRatio,
+      imageLongEdge,
+    };
+    try {
+      window.localStorage.setItem(GENERATION_PREFERENCES_KEY, JSON.stringify(preferences));
+    } catch {
+      // Keep generation usable when browser storage is unavailable or full.
+    }
+  }, [selectedModelId, prompt, negativePrompt, width, height, memoryProfile, steps, batchSize, guidanceScale, randomSeed, seed, scheduler, selectedVaeId, selectedLoras, selectedEmbeddings, generationMode, denoisingStrength, imageAspectRatio, imageLongEdge]);
 
   const applyImagePreset = (presetId: "preserve" | "subtle" | "major") => {
     if (!inputImage) return;
@@ -1419,16 +1492,20 @@ export function GeneratePage({
               <select
                 disabled={controlsLocked || (generationMode === "img2img" && !inputImage)}
                 onChange={(event) =>
-                  applyImageSize(displayedAspectRatio as ImageAspectRatio, Number(event.currentTarget.value))
+                  (() => {
+                    const edge = Number(event.currentTarget.value);
+                    applyImageSize(displayedAspectRatio as ImageAspectRatio, edge);
+                    if (edge >= 1536) setMemoryProfile("low_vram");
+                  })()
                 }
                 value={imageLongEdge}
               >
-                {imageLongEdges.map((edge) => (
-                  <option key={edge} value={edge}>{edge}px</option>
+                  {imageLongEdges.map((edge) => (
+                  <option key={edge} value={edge}>{edge === 1920 ? "1920px · Full HD long edge" : `${edge}px`}</option>
                 ))}
               </select>
             </label>
-            <small>Output: {width} × {height} px · multiples of 8 · higher resolutions use more VRAM{Math.max(Number(width), Number(height)) > 1024 ? " · above 1024 px may exceed 8 GB VRAM" : ""}{generationMode === "img2img" ? " · ratio changes center-crop the input" : ""}</small>
+            <small>Output: {width} × {height} px · multiples of 8 · high resolutions use more VRAM and RAM{Math.max(Number(width), Number(height)) >= 1536 ? " · Low VRAM sequential CPU offload selected; generation may be much slower or still run out of memory" : Math.max(Number(width), Number(height)) > 1024 ? " · above 1024 px may exceed 8 GB VRAM" : ""}{generationMode === "img2img" ? " · ratio changes center-crop the input" : ""}</small>
           </div>
 
           <section className="prompt-presets" aria-label="Prompt templates">
@@ -1484,7 +1561,7 @@ export function GeneratePage({
               <small>{batchSize} {batchSize === "1" ? "image" : "images"}</small>
             </div>
             <div className="generation-batch-options" role="group" aria-label="Choose number of images">
-              {[1, 2, 3, 4].map((count) => (
+              {Array.from({ length: 10 }, (_, index) => index + 1).map((count) => (
                 <button
                   aria-pressed={batchSize === String(count)}
                   className={batchSize === String(count) ? "selected" : ""}
@@ -1759,9 +1836,12 @@ export function GeneratePage({
               <label className="generation-field compact">
                 <span>WIDTH</span>
                 <input
-                  max="1280"
+                  max="1920"
                   min="256"
-                  onChange={(event) => setWidth(event.currentTarget.value)}
+                  onChange={(event) => {
+                    setWidth(event.currentTarget.value);
+                    if (Number(event.currentTarget.value) >= 1536 || Number(height) >= 1536) setMemoryProfile("low_vram");
+                  }}
                   step="8"
                   type="number"
                   value={width}
@@ -1770,9 +1850,12 @@ export function GeneratePage({
               <label className="generation-field compact">
                 <span>HEIGHT</span>
                 <input
-                  max="1280"
+                  max="1920"
                   min="256"
-                  onChange={(event) => setHeight(event.currentTarget.value)}
+                  onChange={(event) => {
+                    setHeight(event.currentTarget.value);
+                    if (Number(event.currentTarget.value) >= 1536 || Number(width) >= 1536) setMemoryProfile("low_vram");
+                  }}
                   step="8"
                   type="number"
                   value={height}

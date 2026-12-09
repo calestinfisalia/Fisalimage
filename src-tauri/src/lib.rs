@@ -14,6 +14,9 @@ use std::{
 use tauri::{Manager, path::BaseDirectory};
 use uuid::Uuid;
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
 mod runtime;
 
 struct BackendRuntime {
@@ -71,6 +74,23 @@ fn runtime_provision_cancel(
     state: tauri::State<'_, runtime::provision::ProvisioningState>,
 ) -> runtime::provision::ProvisionStatus {
     runtime::provision::cancel(state.inner())
+}
+
+#[tauri::command]
+fn runtime_provision_log() -> Result<runtime::provision::RuntimeLogSnapshot, String> {
+    runtime::provision::log_snapshot()
+}
+
+#[tauri::command]
+fn runtime_data_directory() -> Result<String, String> {
+    runtime::provision::data_directory()
+}
+
+fn hide_child_console(command: &mut Command) {
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    #[cfg(not(windows))]
+    let _ = command;
 }
 
 #[derive(Default)]
@@ -199,8 +219,8 @@ fn app_data_directory(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     }
 
     let repository_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    if let Some(portable_root) = runtime::portable_data_root(&repository_root) {
-        return Ok(portable_root.join("app-data"));
+    if let Some(data_root) = runtime::data_root(&repository_root) {
+        return Ok(data_root.join("app-data"));
     }
 
     app.path()
@@ -426,6 +446,20 @@ fn start_backend(
         }
     };
 
+    let data_root = app_data_dir.parent().unwrap_or(&app_data_dir);
+    let temp_dir = data_root.join("temp");
+    if let Err(error) = fs::create_dir_all(&temp_dir) {
+        return (
+            Err(format!(
+                "Could not create runtime temporary directory {}: {error}",
+                temp_dir.display()
+            )),
+            viable_candidates[0].1.clone(),
+        );
+    }
+    let hf_home = app_data_dir.join("huggingface");
+    let torch_home = app_data_dir.join("torch");
+
     let log_dir = app_data_dir.join("logs");
     if let Err(error) = fs::create_dir_all(&log_dir) {
         return (
@@ -451,17 +485,24 @@ fn start_backend(
 
     let mut errors = Vec::new();
     for (python, report) in viable_candidates {
-        let result = Command::new(&python)
+        let mut command = Command::new(&python);
+        command
             .args(["-m", "app.main"])
             .current_dir(&backend_dir)
             .env("PYTHONUNBUFFERED", "1")
             .env("FISALIA_APP_DATA_DIR", &app_data_dir)
             .env("FISALIA_MODEL_STORAGE_DIR", &model_storage_dir)
+            .env("HF_HOME", &hf_home)
+            .env("HUGGINGFACE_HUB_CACHE", hf_home.join("hub"))
+            .env("TORCH_HOME", &torch_home)
+            .env("TEMP", &temp_dir)
+            .env("TMP", &temp_dir)
             .env("FISALIA_BACKEND_PORT", port.to_string())
             .env("FISALIA_BACKEND_SHUTDOWN_TOKEN", &shutdown_token)
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn();
+            .stderr(Stdio::piped());
+        hide_child_console(&mut command);
+        let result = command.spawn();
 
         match result {
             Ok(mut child) => {
@@ -615,6 +656,8 @@ pub fn run() {
             runtime_provision_status,
             runtime_provision_start,
             runtime_provision_cancel,
+            runtime_provision_log,
+            runtime_data_directory,
             open_gallery_directory,
             open_gallery_image
         ])

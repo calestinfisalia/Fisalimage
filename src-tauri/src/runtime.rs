@@ -7,11 +7,21 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
 pub mod provision;
 
 const DIAGNOSTICS_SCRIPT: &str = include_str!("../../backend/app/runtime/diagnostics.py");
 const RUNTIME_LOCK_JSON: &str = include_str!("../../backend/runtime-lock.json");
 const BACKEND_RUNTIME_API_VERSION: u32 = 1;
+
+fn hide_child_console(command: &mut Command) {
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    #[cfg(not(windows))]
+    let _ = command;
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuntimeMode {
@@ -37,31 +47,40 @@ pub struct RuntimeSelection {
     pub discovery_error: Option<(String, String)>,
 }
 
-/// Returns the portable data directory when one is configured or bundled next
-/// to the repository/application. A missing directory is still accepted for an
-/// explicit environment override so callers can create it.
-pub fn portable_data_root(repository_root: &Path) -> Option<PathBuf> {
-    if let Some(configured) = env::var_os("FISALIA_PORTABLE_DATA_DIR") {
+/// Returns the explicit application data directory, the source-workspace data
+/// directory in development, or writable data storage beside a release app.
+pub fn data_root(repository_root: &Path) -> Option<PathBuf> {
+    if let Some(configured) =
+        env::var_os("FISALIA_DATA_DIR").or_else(|| env::var_os("FISALIA_PORTABLE_DATA_DIR"))
+    {
         let configured = PathBuf::from(configured);
         if !configured.as_os_str().is_empty() {
             return Some(configured);
         }
     }
 
-    let executable_data = env::current_exe()
+    let executable_directory = env::current_exe()
         .ok()
-        .and_then(|executable| executable.parent().map(Path::to_path_buf))
-        .map(|directory| directory.join("portable-data"))
-        .filter(|directory| directory.is_dir());
-    let repository_data = repository_root
-        .join("portable-data")
-        .is_dir()
-        .then(|| repository_root.join("portable-data"));
+        .and_then(|executable| executable.parent().map(Path::to_path_buf));
+    let first_existing = |root: &Path| {
+        let current = root.join("data");
+        if current.is_dir() {
+            return Some(current);
+        }
+        let legacy = root.join("portable-data");
+        legacy.is_dir().then_some(legacy)
+    };
+    let executable_data = executable_directory.as_deref().and_then(first_existing);
+    let repository_data = first_existing(repository_root);
 
     if cfg!(debug_assertions) {
         repository_data.or(executable_data)
     } else {
-        executable_data.or(repository_data)
+        executable_data.or_else(|| {
+            let application_data = executable_directory?.join("data");
+            std::fs::create_dir(&application_data).ok()?;
+            Some(application_data)
+        })
     }
 }
 
@@ -100,7 +119,7 @@ pub fn resolve_runtime_paths(
             }
         }
         RuntimeMode::Installed => {
-            let runtime_root = portable_data_root(repository_root)
+            let runtime_root = data_root(repository_root)
                 .map(|portable_root| portable_root.join("runtime"))
                 .or_else(|| {
                     local_app_data.map(|local_app_data| {
@@ -118,7 +137,7 @@ pub fn resolve_runtime_paths(
                     python_candidates: Vec::new(),
                     discovery_error: Some((
                         "runtime_missing".to_string(),
-                        "Neither a portable data directory nor Windows Local AppData is available."
+            "Neither an application data directory nor Windows Local AppData is available."
                             .to_string(),
                     )),
                 };
@@ -322,6 +341,7 @@ pub fn collect_diagnostics(selection: &RuntimeSelection) -> Value {
     if let Some(active_runtime_path) = &selection.active_runtime_path {
         command.arg("--active-runtime").arg(active_runtime_path);
     }
+    hide_child_console(&mut command);
 
     let mut child = match command.spawn() {
         Ok(child) => child,

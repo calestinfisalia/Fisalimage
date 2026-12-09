@@ -3,8 +3,9 @@ setlocal
 
 rem Launch the Tauri desktop app from this project using its development environment.
 set "PROJECT_ROOT=%~dp0"
-set "FISALIA_PORTABLE_DATA_DIR=%PROJECT_ROOT%portable-data"
-set "FISALIA_APP_DATA_DIR=%PROJECT_ROOT%portable-data\app-data"
+set "FISALIA_DATA_DIR=%PROJECT_ROOT%data"
+if not exist "%FISALIA_DATA_DIR%\" if exist "%PROJECT_ROOT%portable-data\" set "FISALIA_DATA_DIR=%PROJECT_ROOT%portable-data"
+set "FISALIA_APP_DATA_DIR=%FISALIA_DATA_DIR%\app-data"
 set "FISALIA_CONSOLE_LOGS=1"
 set "FISALIA_USE_MANAGED_RUNTIME=1"
 
@@ -45,9 +46,9 @@ if not exist "node_modules\" (
     )
 )
 
-echo Starting Fisalia Image Studio in development mode...
-echo Portable data: %FISALIA_PORTABLE_DATA_DIR%
-echo Managed Python runtime will be installed here if needed: %FISALIA_PORTABLE_DATA_DIR%\runtime
+echo Starting Fisalimage in development mode...
+echo Application data: %FISALIA_DATA_DIR%
+echo Managed Python runtime will be installed here if needed: %FISALIA_DATA_DIR%\runtime
 echo Backend startup and generation progress will be shown below.
 echo Full backend log: %FISALIA_APP_DATA_DIR%\logs\backend.log
 echo Close this window to stop the development launcher.

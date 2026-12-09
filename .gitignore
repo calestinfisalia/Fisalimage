@@ -13,6 +13,7 @@ dist-ssr
 *.local
 .venv/
 portable-data/
+data/
 __pycache__/
 .pytest_cache/
 *.py[cod]

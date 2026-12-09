@@ -235,6 +235,77 @@ class DownloadManager:
             ).fetchall()
         return [self._to_response(row) for row in rows]
 
+    def list_temporary_files(self) -> list[dict[str, Any]]:
+        """List download staging files, marking resumable/in-flight files protected."""
+        directory = Path(self.temporary_directory).resolve()
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT id, partial_path, status FROM model_downloads"
+            ).fetchall()
+        tracked = {
+            str(Path(row["partial_path"]).resolve()): row
+            for row in rows
+        }
+        protected_statuses = {"queued", "downloading", "paused", "installing"}
+        result: list[dict[str, Any]] = []
+        if not directory.is_dir():
+            return result
+        for path in directory.iterdir():
+            try:
+                if path.is_symlink() or not path.is_file():
+                    continue
+                resolved = path.resolve(strict=True)
+                if resolved.parent != directory:
+                    continue
+                stat = resolved.stat()
+            except OSError:
+                continue
+            row = tracked.get(str(resolved))
+            if row is None and re.fullmatch(r"[0-9a-f]{32}\.part\..+\.safetensors", resolved.name, re.IGNORECASE) is None:
+                continue
+            status = row["status"] if row is not None else "orphaned"
+            result.append({
+                "id": row["id"] if row is not None else f"orphan:{resolved.name}",
+                "name": resolved.name,
+                "size_bytes": stat.st_size,
+                "modified_at": datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat(timespec="seconds"),
+                "status": status,
+                "protected": status in protected_statuses,
+            })
+        return sorted(result, key=lambda item: item["modified_at"], reverse=True)
+
+    def clear_temporary_files(self, file_ids: list[str]) -> dict[str, Any]:
+        """Delete only stale staging files explicitly selected by the user."""
+        selected = set(file_ids)
+        if not selected:
+            return {"deleted": 0, "freed_bytes": 0}
+        directory = Path(self.temporary_directory).resolve()
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT id, partial_path, status FROM model_downloads"
+            ).fetchall()
+        by_id = {row["id"]: row for row in rows}
+        freed = 0
+        deleted = 0
+        for item in self.list_temporary_files():
+            if item["id"] not in selected or item["protected"]:
+                continue
+            row = by_id.get(item["id"])
+            path = Path(row["partial_path"]) if row is not None else directory / item["name"]
+            try:
+                if path.is_symlink():
+                    continue
+                resolved = path.resolve(strict=True)
+                if resolved.parent != directory or not resolved.is_file():
+                    continue
+                size = resolved.stat().st_size
+                resolved.unlink()
+            except OSError:
+                continue
+            freed += size
+            deleted += 1
+        return {"deleted": deleted, "freed_bytes": freed}
+
     def get(self, download_id: str) -> dict[str, Any]:
         return self._to_response(self._get_row(download_id))
 

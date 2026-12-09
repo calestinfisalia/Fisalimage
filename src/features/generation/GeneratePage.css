@@ -801,12 +801,14 @@
 }
 
 .generation-batch-options {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 5px;
 }
 
 .generation-batch-options button {
-  width: 32px;
+  width: 100%;
+  min-width: 0;
   height: 30px;
   border: 1px solid #363140;
   border-radius: 6px;
@@ -1760,12 +1762,11 @@
 }
 
 .generate-page .generation-batch-control {
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .generate-page .generation-batch-options {
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .generate-page .generation-controls::-webkit-scrollbar {

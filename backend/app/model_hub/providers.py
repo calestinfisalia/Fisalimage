@@ -80,6 +80,7 @@ class ModelProvider(Protocol):
         category: str | None,
         sort: str,
         limit: int,
+        include_nsfw: bool = False,
     ) -> list[dict[str, Any]]: ...
 
     def detail(self, model_id: str) -> dict[str, Any]: ...
@@ -310,6 +311,7 @@ class HuggingFaceProvider:
         category: str | None,
         sort: str,
         limit: int,
+        include_nsfw: bool = False,
     ) -> list[dict[str, Any]]:
         params = {
             "search": query,
@@ -338,6 +340,8 @@ class HuggingFaceProvider:
             if not _compatible_architecture(architecture, normalized["architecture"]):
                 continue
             if category and normalized["category"] != category:
+                continue
+            if not include_nsfw and normalized["category"] == "Anime Unfiltered":
                 continue
             results.append(normalized)
         return results
@@ -462,8 +466,9 @@ class CivitaiProvider:
         category: str | None,
         sort: str,
         limit: int,
+        include_nsfw: bool = False,
     ) -> list[dict[str, Any]]:
-        params: list[tuple[str, str]] = [("limit", str(min(limit, 100))), ("nsfw", "true")]
+        params: list[tuple[str, str]] = [("limit", str(min(limit, 100))), ("nsfw", "true" if include_nsfw else "false")]
         if query:
             params.append(("query", query))
         if model_type:
@@ -491,10 +496,14 @@ class CivitaiProvider:
         for item in items:
             if not isinstance(item, dict):
                 continue
+            if item.get("nsfw") is True and not include_nsfw:
+                continue
             normalized = self._model_from_api(item)
             if not _compatible_architecture(architecture, normalized["architecture"]):
                 continue
             if category and normalized["category"] != category:
+                continue
+            if not include_nsfw and normalized["category"] == "Anime Unfiltered":
                 continue
             results.append(normalized)
         return results
@@ -590,6 +599,7 @@ def provider_search(
     category: str | None,
     sort: str,
     limit: int = 20,
+    include_nsfw: bool = False,
 ) -> list[dict[str, Any]]:
     if model_type and model_type not in MODEL_TYPES:
         raise ProviderValidationError("Unsupported model type filter.")
@@ -606,7 +616,7 @@ def provider_search(
     if sort not in {"popular", "recent"}:
         raise ProviderValidationError("Unsupported provider sort order.")
     return get_provider(provider_name).search(
-        query, model_type, architecture, category, sort, max(1, min(limit, 50))
+        query, model_type, architecture, category, sort, max(1, min(limit, 50)), include_nsfw
     )
 
 

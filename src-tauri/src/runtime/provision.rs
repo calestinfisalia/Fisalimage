@@ -15,11 +15,24 @@ use std::{
 };
 use zip::ZipArchive;
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
 const CPYTHON_LOCK: &str = include_str!("../../../backend/runtime-lock.json");
 const DIAGNOSTICS_SCRIPT: &str = include_str!("../../../backend/app/runtime/diagnostics.py");
 const RUNTIME_ID: &str = "cpython-3-14-10-win-x64-cu128";
 const BACKEND_RUNTIME_API_VERSION: u32 = 1;
 const ESTIMATED_DISK_BYTES: u64 = 12 * 1024 * 1024 * 1024;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeDownloadProgress {
+    pub id: String,
+    pub file_name: String,
+    pub status: String,
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +45,7 @@ pub struct ProvisionStatus {
     pub runtime_id: String,
     pub downloaded_bytes: u64,
     pub total_bytes: u64,
+    pub downloads: Vec<RuntimeDownloadProgress>,
     pub available_disk_bytes: Option<u64>,
     pub estimated_disk_bytes: u64,
     pub cancel_requested: bool,
@@ -49,6 +63,7 @@ impl Default for ProvisionStatus {
             runtime_id: RUNTIME_ID.to_string(),
             downloaded_bytes: 0,
             total_bytes: 0,
+            downloads: Vec::new(),
             available_disk_bytes: None,
             estimated_disk_bytes: ESTIMATED_DISK_BYTES,
             cancel_requested: false,
@@ -124,10 +139,10 @@ struct Paths {
 
 fn paths_for_app() -> Result<Paths, String> {
     let repository_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    if let Some(portable_root) = super::portable_data_root(&repository_root) {
+    if let Some(data_root) = super::data_root(&repository_root) {
         return Ok(Paths {
-            runtime_root: portable_root.join("runtime"),
-            temp_root: portable_root.join("temp"),
+            runtime_root: data_root.join("runtime"),
+            temp_root: data_root.join("temp"),
         });
     }
 
@@ -139,6 +154,52 @@ fn paths_for_app() -> Result<Paths, String> {
         runtime_root: base.join("Runtime"),
         temp_root: base.join("Temp"),
     })
+}
+
+pub fn data_directory() -> Result<String, String> {
+    let paths = paths_for_app()?;
+    paths
+        .runtime_root
+        .parent()
+        .map(|path| path.display().to_string())
+        .ok_or_else(|| "Could not determine the runtime data directory.".to_string())
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeLogSnapshot {
+    pub path: String,
+    pub contents: String,
+}
+
+pub fn log_snapshot() -> Result<RuntimeLogSnapshot, String> {
+    let paths = paths_for_app()?;
+    let log_path = paths.runtime_root.join("logs").join("provisioning.log");
+    let contents = match fs::read_to_string(&log_path) {
+        Ok(contents) => contents
+            .chars()
+            .rev()
+            .take(16_000)
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            "Runtime setup log is empty. Start installation to see progress here.".to_string()
+        }
+        Err(error) => return Err(format!("Could not read runtime setup log: {error}")),
+    };
+    Ok(RuntimeLogSnapshot {
+        path: log_path.display().to_string(),
+        contents,
+    })
+}
+
+fn hide_child_console(command: &mut Command) {
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    #[cfg(not(windows))]
+    let _ = command;
 }
 
 fn runtime_id() -> &'static str {
@@ -264,11 +325,28 @@ fn available_disk_bytes(path: &Path) -> Option<u64> {
 }
 
 fn download_file(
+    id: &str,
+    file_name: &str,
     url: &str,
     destination: &Path,
     expected_sha256: &str,
     state: &ProvisioningState,
 ) -> Result<(), String> {
+    state.update(|status| {
+        if let Some(file) = status.downloads.iter_mut().find(|file| file.id == id) {
+            file.status = "downloading".to_string();
+            file.downloaded_bytes = 0;
+            file.total_bytes = 0;
+        } else {
+            status.downloads.push(RuntimeDownloadProgress {
+                id: id.to_string(),
+                file_name: file_name.to_string(),
+                status: "downloading".to_string(),
+                downloaded_bytes: 0,
+                total_bytes: 0,
+            });
+        }
+    });
     if destination.is_file() {
         if verify_sha256(destination, expected_sha256).is_ok() {
             let size = fs::metadata(destination)
@@ -277,6 +355,11 @@ fn download_file(
             state.update(|status| {
                 status.downloaded_bytes = size;
                 status.total_bytes = size;
+                if let Some(file) = status.downloads.iter_mut().find(|file| file.id == id) {
+                    file.status = "completed".to_string();
+                    file.downloaded_bytes = size;
+                    file.total_bytes = size;
+                }
             });
             return Ok(());
         }
@@ -311,6 +394,9 @@ fn download_file(
     state.update(|status| {
         status.downloaded_bytes = 0;
         status.total_bytes = total;
+        if let Some(file) = status.downloads.iter_mut().find(|file| file.id == id) {
+            file.total_bytes = total;
+        }
     });
 
     let mut file = OpenOptions::new()
@@ -339,12 +425,24 @@ fn download_file(
         state.update(|status| {
             status.downloaded_bytes = downloaded;
             status.total_bytes = total;
+            if let Some(file) = status.downloads.iter_mut().find(|file| file.id == id) {
+                file.downloaded_bytes = downloaded;
+                file.total_bytes = total;
+            }
         });
     }
     file.sync_all()
         .map_err(|error| format!("Could not flush runtime download: {error}"))?;
     drop(file);
-    verify_sha256(destination, expected_sha256)
+    verify_sha256(destination, expected_sha256)?;
+    state.update(|status| {
+        if let Some(file) = status.downloads.iter_mut().find(|file| file.id == id) {
+            file.status = "completed".to_string();
+            file.downloaded_bytes = downloaded;
+            file.total_bytes = total.max(downloaded);
+        }
+    });
+    Ok(())
 }
 
 fn run_command(
@@ -373,6 +471,7 @@ fn run_command(
             format!("Could not prepare runtime provisioning log: {error}")
         })?))
         .stderr(Stdio::from(log));
+    hide_child_console(&mut command);
     if let Some(directory) = current_dir {
         command.current_dir(directory);
     }
@@ -445,6 +544,7 @@ fn run_probe(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    hide_child_console(&mut command);
     let mut child = command
         .spawn()
         .map_err(|error| format!("Could not start the managed runtime health probe: {error}"))?;
@@ -657,7 +757,14 @@ fn provision_locked_runtime(state: &ProvisioningState) -> Result<(), String> {
             "Downloading the official Windows x64 CPython 3.14.10 distribution.".to_string();
     });
     write_state(&paths, "provisioning", "downloading_cpython", runtime_id())?;
-    download_file(python_url, &python_zip, python_hash, state)?;
+    download_file(
+        "cpython",
+        python_filename,
+        python_url,
+        &python_zip,
+        python_hash,
+        state,
+    )?;
 
     state.update(|status| {
         status.phase = "download".to_string();
@@ -665,7 +772,14 @@ fn provision_locked_runtime(state: &ProvisioningState) -> Result<(), String> {
         status.message = "Downloading the verified CUDA 12.8 Torch wheel.".to_string();
     });
     write_state(&paths, "provisioning", "downloading_torch", runtime_id())?;
-    download_file(torch_url, &torch_wheel_path, torch_hash, state)?;
+    download_file(
+        "torch",
+        torch_filename,
+        torch_url,
+        &torch_wheel_path,
+        torch_hash,
+        state,
+    )?;
 
     state.update(|status| {
         status.phase = "install".to_string();
@@ -803,9 +917,12 @@ fn provision_locked_runtime(state: &ProvisioningState) -> Result<(), String> {
     write_state(&paths, "provisioning", "generating_manifest", runtime_id())?;
 
     let lock_hash = format!("{:x}", Sha256::digest(CPYTHON_LOCK.as_bytes()));
-    let python_version_output = Command::new(&venv_python)
+    let mut python_version_command = Command::new(&venv_python);
+    python_version_command
         .arg("-c")
-        .arg("import sys; print('.'.join(map(str, sys.version_info[:3])))")
+        .arg("import sys; print('.'.join(map(str, sys.version_info[:3])))");
+    hide_child_console(&mut python_version_command);
+    let python_version_output = python_version_command
         .output()
         .map_err(|error| format!("Could not determine the managed Python version: {error}"))?;
     if !python_version_output.status.success() {
@@ -907,6 +1024,22 @@ pub fn start(state: &ProvisioningState) -> ProvisionStatus {
             runtime_id: RUNTIME_ID.to_string(),
             downloaded_bytes: 0,
             total_bytes: 0,
+            downloads: vec![
+                RuntimeDownloadProgress {
+                    id: "cpython".to_string(),
+                    file_name: "python-3.14.10-amd64.zip".to_string(),
+                    status: "pending".to_string(),
+                    downloaded_bytes: 0,
+                    total_bytes: 0,
+                },
+                RuntimeDownloadProgress {
+                    id: "torch".to_string(),
+                    file_name: "torch-2.11.0+cu128-cp314-cp314-win_amd64.whl".to_string(),
+                    status: "pending".to_string(),
+                    downloaded_bytes: 0,
+                    total_bytes: 0,
+                },
+            ],
             available_disk_bytes: None,
             estimated_disk_bytes: ESTIMATED_DISK_BYTES,
             cancel_requested: false,
@@ -922,6 +1055,11 @@ pub fn start(state: &ProvisioningState) -> ProvisionStatus {
         if let Err(error) = provision_locked_runtime(&worker_state) {
             if worker_state.cancel.load(Ordering::SeqCst) {
                 worker_state.update(|status| {
+                    for file in &mut status.downloads {
+                        if file.status == "downloading" {
+                            file.status = "cancelled".to_string();
+                        }
+                    }
                     status.status = "cancelled".to_string();
                     status.phase = "cancelled".to_string();
                     status.step = "cancelled".to_string();
@@ -933,6 +1071,11 @@ pub fn start(state: &ProvisioningState) -> ProvisionStatus {
                 });
             } else {
                 worker_state.update(|status| {
+                    for file in &mut status.downloads {
+                        if file.status == "downloading" {
+                            file.status = "failed".to_string();
+                        }
+                    }
                     status.status = "failed".to_string();
                     status.phase = "failed".to_string();
                     status.step = "failed".to_string();

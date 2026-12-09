@@ -89,7 +89,6 @@ interface StorageSettings {
 
 const categories = [
   "Anime SFW",
-  "Anime Unfiltered",
   "Realistic",
   "Semi-Realistic",
   "Fantasy",
@@ -287,6 +286,7 @@ export function ModelHub({
   const [category, setCategory] = useState(() => favoriteStyle === "anime" ? "Anime SFW" : favoriteStyle === "fantasy" ? "Fantasy" : favoriteStyle === "realistic" ? "Realistic" : favoriteStyle === "3d" ? "3D / CGI" : "");
   const [modelType, setModelType] = useState(() => favoriteStyle && favoriteStyle !== "none" ? "checkpoint" : "");
   const [architecture, setArchitecture] = useState(() => favoriteStyle && favoriteStyle !== "none" ? "Stable Diffusion 1.5" : "");
+  const [includeNsfw, setIncludeNsfw] = useState(false);
   const [sort, setSort] = useState("popular");
   const [models, setModels] = useState<HubModel[]>([]);
   const [selected, setSelected] = useState<HubModel | null>(null);
@@ -386,6 +386,7 @@ export function ModelHub({
       query: query.trim(),
       sort,
       limit: "30",
+      include_nsfw: String(includeNsfw),
     });
     if (category) params.set("category", category);
     if (modelType) params.set("model_type", modelType);
@@ -428,7 +429,7 @@ export function ModelHub({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [architecture, backendReady, baseUrl, category, modelType, provider, query, refresh, sort]);
+  }, [architecture, backendReady, baseUrl, category, includeNsfw, modelType, provider, query, refresh, sort]);
 
   const selectedVersion = useMemo(
     () => selected?.versions.find((item) => item.id === versionId) ?? selected?.versions[0],
@@ -565,7 +566,7 @@ export function ModelHub({
     }
   };
 
-  const activeFilterCount = [modelType !== "", architecture !== "", sort !== "popular"].filter(Boolean).length;
+  const activeFilterCount = [modelType !== "", architecture !== "", sort !== "popular", includeNsfw].filter(Boolean).length;
   const loraBaseModel = selected?.model_type === "lora"
     ? selectedVersion?.base_model?.trim() || (
       selected.architecture === "Stable Diffusion 1.5" ||
@@ -616,7 +617,7 @@ export function ModelHub({
       {favoriteStyle && favoriteStyle !== "none" && (
         <aside className="hub-recommendation-note">
           Showing checkpoint recommendations for <strong>{favoriteStyle === "3d" ? "3D / CGI" : favoriteStyle}</strong> with Stable Diffusion 1.5 compatibility. These community labels are discovery hints; review model details and license before downloading.
-          <button onClick={() => { setCategory(""); setModelType(""); setArchitecture(""); }} type="button">Clear recommendation filters</button>
+          <button onClick={() => { setCategory(""); setModelType(""); setArchitecture(""); setIncludeNsfw(false); }} type="button">Clear recommendation filters</button>
         </aside>
       )}
 
@@ -653,8 +654,12 @@ export function ModelHub({
           <div className="hub-filter-popover">
             <div className="hub-filter-popover-heading">
               <strong>Refine results</strong>
-              <button disabled={activeFilterCount === 0} onClick={() => { setModelType(""); setArchitecture(""); setSort("popular"); }} type="button">Clear</button>
+              <button disabled={activeFilterCount === 0} onClick={() => { setModelType(""); setArchitecture(""); setSort("popular"); setIncludeNsfw(false); }} type="button">Clear</button>
             </div>
+            <label className="hub-nsfw-filter">
+              <input checked={includeNsfw} onChange={(event) => setIncludeNsfw(event.currentTarget.checked)} type="checkbox" />
+              <span><strong>Include Unfiltered / NSFW</strong><small>Off by default · includes adult-tagged model listings</small></span>
+            </label>
             <label><span>Type</span><select value={modelType} onChange={(event) => setModelType(event.currentTarget.value)}>
               <option value="">All types</option>
               {modelTypes.map((item) => <option key={item} value={item}>{item}</option>)}

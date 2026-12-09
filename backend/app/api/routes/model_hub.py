@@ -47,6 +47,7 @@ def search_models(
     model_type: Literal["checkpoint", "lora", "vae", "embedding", "controlnet"] | None = None,
     architecture: Annotated[str | None, Query(max_length=100)] = None,
     category: Annotated[str | None, Query(max_length=60)] = None,
+    include_nsfw: bool = False,
     sort: Literal["popular", "recent"] = "popular",
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
 ) -> dict[str, object]:
@@ -60,6 +61,7 @@ def search_models(
             category,
             sort,
             limit,
+            include_nsfw=include_nsfw,
         ),
     }
 
@@ -177,6 +179,31 @@ def update_storage_settings(
             temporary_download_directory=request.temporary_download_directory,
         )
     )
+
+
+@router.get("/settings/storage/temporary-files")
+def list_temporary_files(
+    downloads: DownloadManager = Depends(get_download_manager),
+) -> dict[str, object]:
+    items = downloads.list_temporary_files()
+    return {
+        "items": items,
+        "total_size_bytes": sum(item["size_bytes"] for item in items),
+        "temporary_download_directory": downloads.temporary_directory,
+    }
+
+
+@router.post("/settings/storage/temporary-files/clear")
+def clear_temporary_files(
+    request: dict[str, list[str]],
+    downloads: DownloadManager = Depends(get_download_manager),
+) -> dict[str, int]:
+    file_ids = request.get("file_ids")
+    if not isinstance(file_ids, list) or any(not isinstance(item, str) for item in file_ids):
+        from fastapi import HTTPException
+
+        raise HTTPException(status_code=422, detail="file_ids must be a list of strings.")
+    return downloads.clear_temporary_files(file_ids)
 
 
 @router.post(

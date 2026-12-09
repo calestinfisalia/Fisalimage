@@ -93,18 +93,28 @@ interface RuntimeDiagnostics {
 }
 
 interface RuntimeProvisionStatus {
-  job_id: string;
+  jobId: string;
   status: string;
   phase: string;
   step: string;
   message: string;
-  runtime_id: string;
-  downloaded_bytes: number;
-  total_bytes: number;
-  available_disk_bytes: number | null;
-  estimated_disk_bytes: number;
-  cancel_requested: boolean;
-  error_code: string | null;
+  runtimeId: string;
+  downloadedBytes: number;
+  totalBytes: number;
+  downloads: { id: string; fileName: string; status: string; downloadedBytes: number; totalBytes: number }[];
+  availableDiskBytes: number | null;
+  estimatedDiskBytes: number;
+  cancelRequested: boolean;
+  errorCode: string | null;
+}
+
+interface TemporaryFile {
+  id: string;
+  name: string;
+  size_bytes: number;
+  modified_at: string;
+  status: string;
+  protected: boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -157,18 +167,22 @@ function isCivitaiConnectionStatus(
 function isRuntimeProvisionStatus(value: unknown): value is RuntimeProvisionStatus {
   if (!isRecord(value)) return false;
   return (
-    typeof value.job_id === "string" &&
+    typeof value.jobId === "string" &&
     typeof value.status === "string" &&
     typeof value.phase === "string" &&
     typeof value.step === "string" &&
     typeof value.message === "string" &&
-    typeof value.runtime_id === "string" &&
-    typeof value.downloaded_bytes === "number" &&
-    typeof value.total_bytes === "number" &&
-    isOptionalNumber(value.available_disk_bytes) &&
-    typeof value.estimated_disk_bytes === "number" &&
-    typeof value.cancel_requested === "boolean" &&
-    isOptionalString(value.error_code)
+    typeof value.runtimeId === "string" &&
+    typeof value.downloadedBytes === "number" &&
+    typeof value.totalBytes === "number" &&
+    Array.isArray(value.downloads) &&
+    value.downloads.every((file) => isRecord(file) && typeof file.id === "string" &&
+      typeof file.fileName === "string" && typeof file.status === "string" &&
+      typeof file.downloadedBytes === "number" && typeof file.totalBytes === "number") &&
+    isOptionalNumber(value.availableDiskBytes) &&
+    typeof value.estimatedDiskBytes === "number" &&
+    typeof value.cancelRequested === "boolean" &&
+    isOptionalString(value.errorCode)
   );
 }
 
@@ -325,6 +339,9 @@ export function SettingsPage({
     useState<CivitaiConnectionStatus | null>(null);
   const [civitaiKey, setCivitaiKey] = useState("");
   const [civitaiError, setCivitaiError] = useState<string | null>(null);
+  const [temporaryFiles, setTemporaryFiles] = useState<TemporaryFile[]>([]);
+  const [selectedTemporaryFiles, setSelectedTemporaryFiles] = useState<string[]>([]);
+  const [temporaryFilesLoading, setTemporaryFilesLoading] = useState(false);
 
   useEffect(() => {
     if (error) notify(error, "error");
@@ -504,10 +521,50 @@ export function SettingsPage({
     setSettings(body);
   }, [baseUrl]);
 
+  const loadTemporaryFiles = useCallback(async () => {
+    const response = await fetch(`${baseUrl}/api/v1/hub/settings/storage/temporary-files`);
+    const body = await readResponse(response);
+    if (!isRecord(body) || !Array.isArray(body.items) || !body.items.every((item) =>
+      isRecord(item) && typeof item.id === "string" && typeof item.name === "string" &&
+      typeof item.size_bytes === "number" && typeof item.modified_at === "string" &&
+      typeof item.status === "string" && typeof item.protected === "boolean")) {
+      throw new Error("The backend returned an invalid temporary-file list.");
+    }
+    setTemporaryFiles(body.items as unknown as TemporaryFile[]);
+    setSelectedTemporaryFiles([]);
+  }, [baseUrl]);
+
+  const clearSelectedTemporaryFiles = async () => {
+    if (!selectedTemporaryFiles.length) return;
+    const selected = new Set(selectedTemporaryFiles);
+    const selectedItems = temporaryFiles.filter((item) => selected.has(item.id) && !item.protected);
+    const total = selectedItems.reduce((size, item) => size + item.size_bytes, 0);
+    if (!selectedItems.length || !window.confirm(`Permanently delete ${selectedItems.length} stale temporary file(s) (${formatBytes(total)})? Active and resumable downloads are protected.`)) return;
+    setSaving(true);
+    try {
+      const response = await fetch(`${baseUrl}/api/v1/hub/settings/storage/temporary-files/clear`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ file_ids: selectedItems.map((item) => item.id) }),
+      });
+      const result = await readResponse(response);
+      if (!isRecord(result) || typeof result.deleted !== "number" || typeof result.freed_bytes !== "number") {
+        throw new Error("The backend returned an invalid cleanup result.");
+      }
+      setNotice(`Removed ${result.deleted} temporary file(s), freeing ${formatBytes(result.freed_bytes)}.`);
+      await loadTemporaryFiles();
+    } catch (cleanupError) {
+      setError(errorText(cleanupError));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   useEffect(() => {
     if (!backendReady || !baseUrl) return;
     let active = true;
     setLoading(true);
+    setTemporaryFilesLoading(true);
     void loadSettings()
       .catch((loadError: unknown) => {
         if (active) setError(errorText(loadError));
@@ -515,10 +572,13 @@ export function SettingsPage({
       .finally(() => {
         if (active) setLoading(false);
       });
+    void loadTemporaryFiles()
+      .catch((loadError: unknown) => { if (active) setError(errorText(loadError)); })
+      .finally(() => { if (active) setTemporaryFilesLoading(false); });
     return () => {
       active = false;
     };
-  }, [backendReady, baseUrl, loadSettings]);
+  }, [backendReady, baseUrl, loadSettings, loadTemporaryFiles]);
 
   useEffect(() => {
     if (!migration || !["queued", "running", "cancelling"].includes(migration.status)) return;
@@ -573,6 +633,7 @@ export function SettingsPage({
       const body: unknown = await readResponse(response);
       if (!isStorageSettings(body)) throw new Error("Invalid storage settings response.");
       setSettings(body);
+      if (field === "temporary_download_directory") await loadTemporaryFiles();
       setNotice(
         field === "model_storage_directory"
           ? "New imports and installations will use this directory. Existing files were not moved."
@@ -673,18 +734,18 @@ export function SettingsPage({
             {runtimeProvision && runtimeProvision.status !== "idle" && (
               <>
                 <span>Phase · {runtimeProvision.phase} · {runtimeProvision.step}</span>
-                {runtimeProvision.total_bytes > 0 && (
+                {runtimeProvision.totalBytes > 0 && (
                   <span>
-                    Download · {formatBytes(runtimeProvision.downloaded_bytes)} / {formatBytes(runtimeProvision.total_bytes)}
+                    Download · {formatBytes(runtimeProvision.downloadedBytes)} / {formatBytes(runtimeProvision.totalBytes)}
                   </span>
                 )}
-                {runtimeProvision.available_disk_bytes !== null && (
+                {runtimeProvision.availableDiskBytes !== null && (
                   <span>
-                    Available disk · {formatBytes(runtimeProvision.available_disk_bytes)} · estimated need · {formatBytes(runtimeProvision.estimated_disk_bytes)}
+                    Available disk · {formatBytes(runtimeProvision.availableDiskBytes)} · estimated need · {formatBytes(runtimeProvision.estimatedDiskBytes)}
                   </span>
                 )}
-                {runtimeProvision.error_code && (
-                  <span>Error · {runtimeProvision.error_code}</span>
+                {runtimeProvision.errorCode && (
+                  <span>Error · {runtimeProvision.errorCode}</span>
                 )}
               </>
             )}
@@ -766,6 +827,9 @@ export function SettingsPage({
           <div><span>MODEL HUB</span><h2 id="civitai-title">Civitai authentication</h2></div>
           <span>{civitaiStatus?.configured ? "Configured" : "Not configured"}</span>
         </div>
+        <p className="settings-explanation">
+          This is not a Fisalimage account sign-in. A saved Civitai key is reused from Windows Credential Manager for authenticated Civitai requests. Choose Clear to remove it.
+        </p>
         <div className="storage-setting-row">
           <div className="storage-setting-info">
             <strong>API key</strong>
@@ -846,6 +910,29 @@ export function SettingsPage({
             <span>Available space · {formatBytes(settings?.temporary_download_free_bytes ?? null)}</span>
           </div>
           <button disabled={!backendReady || saving} onClick={() => void updateDirectory("temporary_download_directory")} type="button">Choose folder</button>
+        </div>
+        <div className="temporary-files-heading">
+          <div>
+            <strong>Temporary download files</strong>
+            <span>{temporaryFilesLoading ? "Scanning…" : `${temporaryFiles.length} file(s) · ${formatBytes(temporaryFiles.reduce((sum, file) => sum + file.size_bytes, 0))}`}</span>
+          </div>
+          <div className="temporary-files-actions">
+            <button disabled={!temporaryFiles.some((file) => !file.protected)} onClick={() => setSelectedTemporaryFiles(temporaryFiles.filter((file) => !file.protected).map((file) => file.id))} type="button">Select removable</button>
+            <button disabled={!backendReady || saving || !selectedTemporaryFiles.length} onClick={() => void clearSelectedTemporaryFiles()} type="button">Clear selected</button>
+          </div>
+        </div>
+        <div className="temporary-files-list">
+          {temporaryFiles.length === 0 ? (
+            <span>{temporaryFilesLoading ? "Loading temporary files…" : "No temporary download files found."}</span>
+          ) : temporaryFiles.map((file) => (
+            <label className={`temporary-file-row${file.protected ? " protected" : ""}`} key={file.id}>
+              <input checked={selectedTemporaryFiles.includes(file.id)} disabled={file.protected || saving}
+                onChange={(event) => setSelectedTemporaryFiles((current) => event.currentTarget.checked
+                  ? [...current, file.id] : current.filter((id) => id !== file.id))} type="checkbox" />
+              <span className="temporary-file-main"><strong>{file.name}</strong><small>{file.status}{file.protected ? " · protected (active/resumable)" : " · safe to remove"}</small></span>
+              <span>{formatBytes(file.size_bytes)}</span>
+            </label>
+          ))}
         </div>
         {!settings?.temporary_download_configured && (
           <div className="settings-warning">
