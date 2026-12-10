@@ -198,12 +198,12 @@ export function GalleryPage({
     : [];
   const selectedImageUrl = selectedImageUrls[selectedImageIndex] ?? null;
 
-  const refineImage = async (job: GenerationJob) => {
+  const refineImage = async (job: GenerationJob, imageIndex = 0) => {
     if (!job.image_urls.length && !job.image_url) return;
     setRefiningId(job.id);
     setError(null);
     try {
-      const response = await fetch(`${baseUrl}/api/v1/generation/jobs/${job.id}/images/${selectedId === job.id ? selectedImageIndex : 0}/input`, { method: "POST" });
+      const response = await fetch(`${baseUrl}/api/v1/generation/jobs/${job.id}/images/${imageIndex}/input`, { method: "POST" });
       const body = await jsonResponse(response);
       if (typeof body !== "object" || body === null || !("asset_id" in body) || typeof body.asset_id !== "string" || !("width" in body) || typeof body.width !== "number" || !("height" in body) || typeof body.height !== "number") {
         throw new Error("The backend returned invalid image metadata.");
@@ -434,8 +434,23 @@ export function GalleryPage({
                 </small>
                 <small>{formatDate(job.created_at)}</small>
                 <div className="gallery-card-actions">
-                  <button disabled={!job.image_url || refiningId === job.id} onClick={() => void refineImage(job)} type="button">
-                    {refiningId === job.id ? "Preparing…" : "Fix details"}
+                  <button
+                    disabled={!job.image_url || refiningId === job.id}
+                    onClick={() => {
+                      if (job.image_urls.length > 1) {
+                        setSelectedImageIndex(0);
+                        setSelectedId(job.id);
+                      } else {
+                        void refineImage(job, 0);
+                      }
+                    }}
+                    type="button"
+                  >
+                    {refiningId === job.id
+                      ? "Preparing…"
+                      : job.image_urls.length > 1
+                        ? "Choose image to fix"
+                        : "Fix details"}
                   </button>
                   <button
                     onClick={() => setSelectedId(job.id)}
@@ -498,6 +513,7 @@ export function GalleryPage({
                 Close
               </button>
             </div>
+            <div className="gallery-lightbox-content">
             {!selectedImageUrl || failedFullImage ? (
               <div className="gallery-missing-image gallery-full-missing">
                 {selectedImageUrl
@@ -526,6 +542,7 @@ export function GalleryPage({
                     type="button"
                   >
                     <img alt="" src={`${baseUrl}${imageUrl}`} />
+                    <span>{index + 1}</span>
                   </button>
                 ))}
               </div>
@@ -639,7 +656,18 @@ export function GalleryPage({
                 </dd>
               </div>
             </dl>
+            </div>
             <div className="gallery-lightbox-actions">
+              <button
+                className="gallery-fix-details"
+                disabled={!selectedImageUrl || refiningId === selectedJob.id}
+                onClick={() => void refineImage(selectedJob, selectedImageIndex)}
+                type="button"
+              >
+                {refiningId === selectedJob.id
+                  ? "Preparing image…"
+                  : `Fix details for image ${selectedImageIndex + 1}`}
+              </button>
               <button
                 disabled={!selectedJob.image_url || openingId === selectedJob.id}
                 onClick={() => void openImageLocation(selectedJob)}
