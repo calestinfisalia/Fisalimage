@@ -988,6 +988,9 @@ button:focus-visible {
   overflow-wrap: anywhere;
 }
 
+.sd15-config-dialog { width: min(100%, 680px); }
+.sd15-config-download-list { max-height: 260px; overflow: auto; padding-right: 6px; }
+
 .runtime-log-actions {
   display: flex;
   gap: 8px;

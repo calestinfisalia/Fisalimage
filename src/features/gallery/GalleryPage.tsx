@@ -8,12 +8,14 @@ import {
   jsonResponse,
 } from "../generation/generationTypes";
 import type { GenerationHistory, GenerationJob } from "../generation/generationTypes";
+import type { InputImageAsset } from "../generation/GeneratePage";
 import "./GalleryPage.css";
 
 interface GalleryPageProps {
   baseUrl: string;
   backendReady: boolean;
   active: boolean;
+  onRefineImage: (asset: InputImageAsset, prompt: string, negativePrompt: string) => void;
 }
 
 type SortOrder = "newest" | "oldest" | "prompt" | "model";
@@ -89,6 +91,7 @@ export function GalleryPage({
   baseUrl,
   backendReady,
   active,
+  onRefineImage,
 }: GalleryPageProps) {
   const [history, setHistory] = useState<GenerationHistory | null>(null);
   const [loading, setLoading] = useState(false);
@@ -101,6 +104,7 @@ export function GalleryPage({
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
+  const [refiningId, setRefiningId] = useState<string | null>(null);
   const [failedFullImage, setFailedFullImage] = useState(false);
 
   useEffect(() => {
@@ -141,19 +145,24 @@ export function GalleryPage({
     };
   }, [active, backendReady, baseUrl, loadHistory]);
 
+  const galleryItems = useMemo(
+    () => (history?.items ?? []).filter((job) => job.status !== "cancelled" && Boolean(job.image_url)),
+    [history],
+  );
+
   const models = useMemo(() => {
     const uniqueModels = new Map<number, string>();
-    for (const job of history?.items ?? []) {
+    for (const job of galleryItems) {
       uniqueModels.set(job.model_id, job.model_filename);
     }
     return [...uniqueModels.entries()].sort((left, right) =>
       left[1].localeCompare(right[1]),
     );
-  }, [history]);
+  }, [galleryItems]);
 
   const filteredJobs = useMemo(() => {
     const normalizedQuery = query.trim().toLocaleLowerCase();
-    const jobs = (history?.items ?? []).filter((job) => {
+    const jobs = galleryItems.filter((job) => {
       const matchesQuery =
         !normalizedQuery ||
         `${job.prompt}\n${job.negative_prompt}\n${job.model_filename}`
@@ -177,12 +186,9 @@ export function GalleryPage({
       }
       return right.created_at.localeCompare(left.created_at);
     });
-  }, [dateFilter, history, modelFilter, query, sortOrder]);
+  }, [dateFilter, galleryItems, modelFilter, query, sortOrder]);
 
-  const selectedJob =
-    filteredJobs.find((job) => job.id === selectedId) ??
-    history?.items.find((job) => job.id === selectedId) ??
-    null;
+  const selectedJob = filteredJobs.find((job) => job.id === selectedId) ?? null;
   const selectedImageUrls = selectedJob
     ? selectedJob.image_urls.length
       ? selectedJob.image_urls
@@ -191,6 +197,26 @@ export function GalleryPage({
         : []
     : [];
   const selectedImageUrl = selectedImageUrls[selectedImageIndex] ?? null;
+
+  const refineImage = async (job: GenerationJob) => {
+    if (!job.image_urls.length && !job.image_url) return;
+    setRefiningId(job.id);
+    setError(null);
+    try {
+      const response = await fetch(`${baseUrl}/api/v1/generation/jobs/${job.id}/images/${selectedId === job.id ? selectedImageIndex : 0}/input`, { method: "POST" });
+      const body = await jsonResponse(response);
+      if (typeof body !== "object" || body === null || !("asset_id" in body) || typeof body.asset_id !== "string" || !("width" in body) || typeof body.width !== "number" || !("height" in body) || typeof body.height !== "number") {
+        throw new Error("The backend returned invalid image metadata.");
+      }
+      onRefineImage(body as InputImageAsset, job.prompt, job.negative_prompt);
+    } catch (refineError) {
+      const message = describeError(refineError);
+      setError(message);
+      notify(message, "error");
+    } finally {
+      setRefiningId(null);
+    }
+  };
 
   useEffect(() => {
     setSelectedImageIndex(0);
@@ -325,16 +351,16 @@ export function GalleryPage({
       ) : filteredJobs.length === 0 ? (
         <div className="gallery-empty">
           <strong>
-            {history?.items.length
+            {galleryItems.length
               ? "No images match these filters"
               : "Your gallery is empty"}
           </strong>
           <span>
-            {history?.items.length
+            {galleryItems.length
               ? "Change your search, model, or date filters."
-              : "Completed generations will appear here with their prompts and settings."}
+              : "Completed images appear here. Cancelled jobs and deleted images are kept out of Gallery."}
           </span>
-          {history?.items.length ? (
+          {galleryItems.length ? (
             <button
               onClick={() => {
                 setQuery("");
@@ -359,7 +385,7 @@ export function GalleryPage({
               <div className="gallery-card-content">
                 <strong title={job.prompt}>{job.prompt}</strong>
                 <span>{job.model_filename}</span>
-                {job.generation_mode === "img2img" && job.input_image_asset_id && (
+                {job.generation_mode !== "text2img" && job.input_image_asset_id && (
                   <img
                     className="gallery-input-thumbnail"
                     src={`${baseUrl}/api/v1/generation/input-image/${job.input_image_asset_id}/preview`}
@@ -368,7 +394,7 @@ export function GalleryPage({
                   />
                 )}
                 <small>
-                  {(job.architecture ?? "Stable Diffusion 1.5")} · {job.generation_mode === "img2img" ? "Image-to-Image" : "Text-to-Image"} · {job.width}×{job.height} · {job.steps} steps · seed {job.seed}
+                  {(job.architecture ?? "Stable Diffusion 1.5")} · {job.generation_mode === "inpaint" ? "Inpainting" : job.generation_mode === "img2img" ? "Image-to-Image" : "Text-to-Image"} · {job.width}×{job.height} · {job.steps} steps · seed {job.seed}
                   {job.batch_size > 1 ? ` · ${job.batch_size} images` : ""}
                 </small>
                 {job.loras.length > 0 && (
@@ -379,7 +405,7 @@ export function GalleryPage({
                       .join(", ")}
                   </small>
                 )}
-                {job.generation_mode === "img2img" && (
+                {job.generation_mode !== "text2img" && (
                   <small>
                     Denoising {job.denoising_strength.toFixed(2)} · Input{" "}
                     {job.input_image_filename ?? "Unknown"}
@@ -408,6 +434,9 @@ export function GalleryPage({
                 </small>
                 <small>{formatDate(job.created_at)}</small>
                 <div className="gallery-card-actions">
+                  <button disabled={!job.image_url || refiningId === job.id} onClick={() => void refineImage(job)} type="button">
+                    {refiningId === job.id ? "Preparing…" : "Fix details"}
+                  </button>
                   <button
                     onClick={() => setSelectedId(job.id)}
                     type="button"
@@ -536,11 +565,11 @@ export function GalleryPage({
                 <dt>Duration</dt>
                 <dd>{formatDuration(selectedJob.duration_seconds)}</dd>
               </div>
-              {selectedJob.generation_mode === "img2img" && (
+              {selectedJob.generation_mode !== "text2img" && (
                 <>
                   <div>
                     <dt>Generation mode</dt>
-                    <dd>Image-to-Image</dd>
+                    <dd>{selectedJob.generation_mode === "inpaint" ? "Inpainting" : "Image-to-Image"}</dd>
                   </div>
                   <div>
                     <dt>Denoising strength</dt>

@@ -4,13 +4,16 @@
 
 .hub-heading {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: 24px;
-  margin: 0 -4px 18px;
-  padding: 13px 4px 12px;
-  border-bottom: 1px solid transparent;
-  transition: padding 180ms ease, border-color 180ms ease;
+  margin: 0 0 14px;
+  padding: 0;
+}
+
+.hub-heading-copy {
+  color: #8f8c96;
+  font-size: 11px;
 }
 
 .hub-heading h1 {
@@ -42,6 +45,8 @@
   display: grid;
   gap: 7px;
 }
+
+.hub-provider-picker { min-width: 155px; }
 
 .hub-provider-picker > span,
 .hub-filter-popover label > span,
@@ -829,7 +834,7 @@
 @media (max-width: 760px) {
   .hub-heading {
     align-items: flex-start;
-    flex-direction: column;
+    flex-wrap: wrap;
   }
 
   .hub-filter-popover {

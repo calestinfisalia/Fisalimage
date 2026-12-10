@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 SchedulerName = Literal["DPM++ 2M", "Euler", "Euler A", "DDIM"]
 ArchitectureName = Literal["Stable Diffusion 1.5", "Stable Diffusion XL"]
 MemoryProfile = Literal["balanced", "low_vram"]
-GenerationMode = Literal["text2img", "img2img"]
+GenerationMode = Literal["text2img", "img2img", "inpaint"]
 GenerationStatus = Literal[
     "queued",
     "loading_model",
@@ -74,6 +74,7 @@ class GenerationRequest(BaseModel):
     generation_mode: GenerationMode = "text2img"
     denoising_strength: float = Field(default=0.55, ge=0.0, le=1.0)
     input_image_asset_id: str | None = Field(default=None, max_length=64)
+    mask_image_asset_id: str | None = Field(default=None, max_length=64)
 
     @field_validator("prompt")
     @classmethod
@@ -132,6 +133,7 @@ class GenerationJobResponse(BaseModel):
     input_image_width: int | None = None
     input_image_height: int | None = None
     input_image_sha256: str | None = None
+    mask_image_asset_id: str | None = None
     status: GenerationStatus
     progress: float
     current_step: int
@@ -153,6 +155,12 @@ class GenerationHistoryResponse(BaseModel):
 class InputImageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source_path: str = Field(min_length=1, max_length=32767)
+
+
+class InputImageDataRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    data_url: str = Field(min_length=1, max_length=20_000_000)
+    filename: str = Field(default="inpainting-mask.png", max_length=128)
 
 
 class InputImageResponse(BaseModel):

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getVersion } from "@tauri-apps/api/app";
 import appIcon from "../src-tauri/icons/icon.png";
 import { GeneratePage } from "./features/generation/GeneratePage";
-import type { GenerationSystem } from "./features/generation/GeneratePage";
+import type { GenerationSystem, InputImageAsset } from "./features/generation/GeneratePage";
 import { ModelLibrary } from "./features/models/ModelLibrary";
 import { ModelHub } from "./features/hub/ModelHub";
 import { SettingsPage } from "./features/settings/SettingsPage";
@@ -21,6 +22,33 @@ interface BackendConnection {
   status: "starting" | "error";
   message: string | null;
   logPath: string | null;
+}
+
+interface SD15ConfigDownloadFile {
+  id: string;
+  fileName: string;
+  status: "waiting" | "downloading" | "completed" | "failed";
+  downloadedBytes: number;
+  totalBytes: number;
+}
+
+interface SD15ConfigStatus {
+  status: "missing" | "downloading" | "available" | "failed";
+  available: boolean;
+  progress: number;
+  message: string;
+  cacheDirectory: string;
+  downloads: SD15ConfigDownloadFile[];
+  error: string | null;
+}
+
+function isSD15ConfigStatus(value: unknown): value is SD15ConfigStatus {
+  if (typeof value !== "object" || value === null) return false;
+  const status = value as Partial<SD15ConfigStatus>;
+  return typeof status.status === "string" && typeof status.available === "boolean" &&
+    typeof status.progress === "number" && typeof status.message === "string" &&
+    typeof status.cacheDirectory === "string" && Array.isArray(status.downloads) &&
+    (typeof status.error === "string" || status.error === null);
 }
 
 interface HealthResponse {
@@ -188,10 +216,17 @@ function App() {
   const setConnection = useBackendStore((state) => state.setConnection);
   const [activePage, setActivePage] = useState<StudioPage>("Generate");
   const [systemStatus, setSystemStatus] = useState<GenerationSystem | null>(null);
-  const [promptDraft, setPromptDraft] = useState<{ prompt: string; negativePrompt: string } | null>(null);
+  const [promptDraft, setPromptDraft] = useState<{ prompt: string; negativePrompt: string; inputImage?: InputImageAsset } | null>(null);
   const [hardwareExpanded, setHardwareExpanded] = useState(false);
   const [modelLibraryRevision, setModelLibraryRevision] = useState(0);
   const [showRuntimePrompt, setShowRuntimePrompt] = useState(false);
+  const [showSD15ConfigSetup, setShowSD15ConfigSetup] = useState(false);
+  const [sd15ConfigStatus, setSD15ConfigStatus] = useState<SD15ConfigStatus | null>(null);
+  const [sd15ConfigActionError, setSD15ConfigActionError] = useState<string | null>(null);
+  const [sd15ConfigPromptVersion, setSD15ConfigPromptVersion] = useState("");
+  const [sd15ConfigLog, setSD15ConfigLog] = useState<RuntimeLogSnapshot | null>(null);
+  const [sd15ConfigLogOpen, setSD15ConfigLogOpen] = useState(false);
+  const sd15ConfigCheckAttempted = useRef(false);
   const [runtimeSetupStep, setRuntimeSetupStep] = useState<"intro" | "components" | "progress">("intro");
   const [runtimeDataDirectory, setRuntimeDataDirectory] = useState("");
   const [runtimeLog, setRuntimeLog] = useState<RuntimeLogSnapshot | null>(null);
@@ -210,10 +245,50 @@ function App() {
   const markPromptDraftApplied = useCallback(() => setPromptDraft(null), []);
 
   useEffect(() => {
-    if (phase === "connected" && !showRuntimePrompt && favoriteStyle === null) {
+    if (phase === "connected" && !showRuntimePrompt && !showSD15ConfigSetup && favoriteStyle === null) {
       setShowStyleSetup(true);
     }
-  }, [favoriteStyle, phase, showRuntimePrompt]);
+  }, [favoriteStyle, phase, showRuntimePrompt, showSD15ConfigSetup]);
+
+  useEffect(() => {
+    if (phase !== "connected" || !baseUrl || sd15ConfigCheckAttempted.current) return;
+    sd15ConfigCheckAttempted.current = true;
+    void (async () => {
+      try {
+        const response = await fetch(`${baseUrl}/api/v1/generation/sd15-configuration`);
+        if (!response.ok) return;
+        const body: unknown = await response.json();
+        if (!isSD15ConfigStatus(body)) return;
+        setSD15ConfigStatus(body);
+        if (body.available) return;
+        const version = await getVersion().catch(() => "current");
+        const promptedVersion = window.localStorage.getItem("fisalimage.sd15-config-prompt-version");
+        if (promptedVersion !== version) {
+          setShowStyleSetup(false);
+          setSD15ConfigPromptVersion(version);
+          setShowSD15ConfigSetup(true);
+        }
+      } catch {
+        // Keep startup quiet if the optional SD 1.5 support check is unavailable.
+      }
+    })();
+  }, [baseUrl, phase]);
+
+  useEffect(() => {
+    if (!showSD15ConfigSetup || sd15ConfigStatus?.status !== "downloading") return;
+    const refresh = () => {
+      void fetch(`${baseUrl}/api/v1/generation/sd15-configuration`)
+        .then(async (response) => {
+          if (!response.ok) throw new Error(`Configuration status returned HTTP ${response.status}.`);
+          const body: unknown = await response.json();
+          if (isSD15ConfigStatus(body)) setSD15ConfigStatus(body);
+        })
+        .catch((error: unknown) => setSD15ConfigActionError(describeError(error)));
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 700);
+    return () => window.clearInterval(timer);
+  }, [baseUrl, showSD15ConfigSetup, sd15ConfigStatus?.status]);
 
   const saveFavoriteStyle = (style: FavoriteStyle) => {
     try {
@@ -412,6 +487,53 @@ function App() {
     }
   };
 
+  const rememberSD15ConfigPrompt = () => {
+    try {
+      window.localStorage.setItem("fisalimage.sd15-config-prompt-version", sd15ConfigPromptVersion);
+    } catch {
+      // The prompt can still be dismissed for this app session.
+    }
+  };
+
+  const dismissSD15ConfigSetup = () => {
+    rememberSD15ConfigPrompt();
+    setShowSD15ConfigSetup(false);
+  };
+
+  const startSD15ConfigDownload = async () => {
+    setSD15ConfigActionError(null);
+    try {
+      const response = await fetch(`${baseUrl}/api/v1/generation/sd15-configuration/download`, { method: "POST" });
+      if (!response.ok) throw new Error(`Could not start the download (HTTP ${response.status}).`);
+      const body: unknown = await response.json();
+      if (!isSD15ConfigStatus(body)) throw new Error("The backend returned an invalid SD 1.5 setup status.");
+      setSD15ConfigStatus(body);
+    } catch (error) {
+      setSD15ConfigActionError(describeError(error));
+    }
+  };
+
+  const openSD15ConfigSetup = async () => {
+    setSD15ConfigActionError(null);
+    setSD15ConfigPromptVersion(await getVersion().catch(() => "current"));
+    setShowSD15ConfigSetup(true);
+  };
+
+  const loadSD15ConfigLog = async () => {
+    try {
+      const response = await fetch(`${baseUrl}/api/v1/generation/sd15-configuration/log`);
+      if (!response.ok) throw new Error(`Log request returned HTTP ${response.status}.`);
+      const body: unknown = await response.json();
+      if (typeof body !== "object" || body === null || typeof (body as Record<string, unknown>).path !== "string" || typeof (body as Record<string, unknown>).contents !== "string") {
+        throw new Error("The backend returned an invalid setup log.");
+      }
+      setSD15ConfigLog(body as RuntimeLogSnapshot);
+      setSD15ConfigLogOpen(true);
+    } catch (error) {
+      setSD15ConfigActionError(describeError(error));
+    }
+  };
+
   const loadRuntimeLog = async () => {
     try {
       const value = await invoke<unknown>("runtime_provision_log");
@@ -550,6 +672,7 @@ function App() {
             <ModelLibrary
               baseUrl={baseUrl}
               backendReady={phase === "connected"}
+              onOpenRuntimeSettings={() => setActivePage("Settings")}
               onModelsChanged={() =>
                 setModelLibraryRevision((revision) => revision + 1)
               }
@@ -560,6 +683,10 @@ function App() {
               active={activePage === "Gallery"}
               baseUrl={baseUrl}
               backendReady={phase === "connected"}
+              onRefineImage={(inputImage, prompt, negativePrompt) => {
+                setPromptDraft({ prompt, negativePrompt, inputImage });
+                setActivePage("Generate");
+              }}
             />
           </div>
           {activePage === "History" && (
@@ -594,6 +721,7 @@ function App() {
             <SettingsPage
               baseUrl={baseUrl}
               backendReady={phase === "connected"}
+              onOpenSD15ConfigSetup={() => void openSD15ConfigSetup()}
             />
           )}
         </div>
@@ -708,6 +836,65 @@ function App() {
                   ) : null}
                 </div>
               </>
+            )}
+          </section>
+        </div>
+      )}
+      {showSD15ConfigSetup && !showRuntimePrompt && (
+        <div className="runtime-setup-backdrop" role="presentation">
+          <section aria-labelledby="sd15-config-title" aria-modal="true" className="runtime-setup-dialog sd15-config-dialog" role="dialog">
+            <div className="runtime-setup-eyebrow">SD 1.5 SUPPORT FILES</div>
+            <h1 id="sd15-config-title">
+              {sd15ConfigStatus?.status === "downloading" ? "Downloading SD 1.5 files" : sd15ConfigStatus?.available ? "SD 1.5 is ready" : "Download SD 1.5 support files?"}
+            </h1>
+            <p>Stable Diffusion 1.5 needs local configuration and tokenizer files in addition to your checkpoint. This download contains support files only; it does not download or replace any model checkpoint.</p>
+            <div className="runtime-setup-list">
+              <strong>Saved on this device</strong>
+              <span>The files will be stored in the application data folder alongside the installation.</span>
+              <code>{sd15ConfigStatus?.cacheDirectory || "Checking application data folder…"}</code>
+            </div>
+            {sd15ConfigStatus?.status === "downloading" && (
+              <div className="runtime-setup-progress" role="status" aria-live="polite">
+                <strong>{sd15ConfigStatus.message}</strong>
+                <div className="runtime-download-list sd15-config-download-list">
+                  {sd15ConfigStatus.downloads.map((file) => {
+                    const percent = file.totalBytes > 0 ? Math.min(100, Math.floor(file.downloadedBytes * 100 / file.totalBytes)) : file.status === "completed" ? 100 : 0;
+                    const label = file.status === "completed" ? "Downloaded" : file.status === "downloading" ? "Downloading" : file.status === "failed" ? "Failed" : "Waiting";
+                    return (
+                      <div className="runtime-download-item" key={file.id}>
+                        <div className="runtime-download-heading"><span>{file.fileName}</span><span>{file.totalBytes > 0 ? `${percent}%` : label}</span></div>
+                        <div className={`runtime-download-track${file.status === "downloading" && file.totalBytes === 0 ? " indeterminate" : ""}`} role="progressbar" aria-label={`${file.fileName} progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={file.totalBytes > 0 ? percent : undefined}>
+                          <span style={{ width: `${file.totalBytes > 0 ? percent : file.status === "downloading" ? 35 : file.status === "completed" ? 100 : 0}%` }} />
+                        </div>
+                        <span className="runtime-download-detail">{label}{file.totalBytes > 0 ? ` · ${formatRuntimeBytes(file.downloadedBytes)} / ${formatRuntimeBytes(file.totalBytes)}` : ""}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="runtime-total-progress">
+                  <div className="runtime-download-heading"><strong>Total download progress</strong><span>{sd15ConfigStatus.progress}%</span></div>
+                  <div className="runtime-download-track" role="progressbar" aria-label="Total SD 1.5 support-file progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={sd15ConfigStatus.progress}><span style={{ width: `${sd15ConfigStatus.progress}%` }} /></div>
+                </div>
+              </div>
+            )}
+            {sd15ConfigStatus?.status === "available" && <div className="runtime-setup-ready">Configuration and tokenizer files are ready. You can now generate with SD 1.5.</div>}
+            {(sd15ConfigActionError || sd15ConfigStatus?.status === "failed") && <div className="runtime-setup-error" role="alert">{sd15ConfigActionError || sd15ConfigStatus?.error || "The download failed."}</div>}
+            <div className="runtime-log-actions">
+              <button className="runtime-setup-secondary" onClick={() => sd15ConfigLogOpen ? setSD15ConfigLogOpen(false) : void loadSD15ConfigLog()} type="button">{sd15ConfigLogOpen ? "Hide download log" : "Show download log"}</button>
+              {sd15ConfigLogOpen && <button className="runtime-setup-secondary" onClick={() => void loadSD15ConfigLog()} type="button">Refresh log</button>}
+            </div>
+            {sd15ConfigLogOpen && sd15ConfigLog && <div className="runtime-log-view"><code>{sd15ConfigLog.path}</code><pre>{sd15ConfigLog.contents || "Download log is empty."}</pre></div>}
+            {sd15ConfigStatus?.status !== "downloading" && (
+              <div className="runtime-setup-actions">
+                {sd15ConfigStatus?.available ? (
+                  <button className="runtime-setup-primary" onClick={dismissSD15ConfigSetup} type="button">Continue</button>
+                ) : (
+                  <>
+                    <button className="runtime-setup-secondary" onClick={dismissSD15ConfigSetup} type="button">Not now</button>
+                    <button className="runtime-setup-primary" onClick={() => void startSD15ConfigDownload()} type="button">{sd15ConfigStatus?.status === "failed" ? "Retry download" : "Download support files"}</button>
+                  </>
+                )}
+              </div>
             )}
           </section>
         </div>

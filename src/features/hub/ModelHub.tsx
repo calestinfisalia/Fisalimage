@@ -281,13 +281,45 @@ export function ModelHub({
   favoriteStyle: string | null;
   onOpenSettings: () => void;
 }) {
-  const [provider, setProvider] = useState<ProviderName>("civitai");
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState(() => favoriteStyle === "anime" ? "Anime SFW" : favoriteStyle === "fantasy" ? "Fantasy" : favoriteStyle === "realistic" ? "Realistic" : favoriteStyle === "3d" ? "3D / CGI" : "");
-  const [modelType, setModelType] = useState(() => favoriteStyle && favoriteStyle !== "none" ? "checkpoint" : "");
-  const [architecture, setArchitecture] = useState(() => favoriteStyle && favoriteStyle !== "none" ? "Stable Diffusion 1.5" : "");
-  const [includeNsfw, setIncludeNsfw] = useState(false);
-  const [sort, setSort] = useState("popular");
+  const [hubPreferences, setHubPreferences] = useState(() => {
+    const defaults = {
+      provider: "civitai" as ProviderName,
+      query: "",
+      category: favoriteStyle === "anime" ? "Anime SFW" : favoriteStyle === "fantasy" ? "Fantasy" : favoriteStyle === "realistic" ? "Realistic" : favoriteStyle === "3d" ? "3D / CGI" : "",
+      modelType: favoriteStyle && favoriteStyle !== "none" ? "checkpoint" : "",
+      architecture: favoriteStyle && favoriteStyle !== "none" ? "Stable Diffusion 1.5" : "",
+      includeNsfw: false,
+      sort: "popular",
+    };
+    try {
+      const saved = window.localStorage.getItem("fisalimage.model-hub-settings");
+      if (!saved) return defaults;
+      const value: unknown = JSON.parse(saved);
+      if (!isRecord(value)) return defaults;
+      return {
+        provider: value.provider === "huggingface" ? "huggingface" as ProviderName : "civitai" as ProviderName,
+        query: typeof value.query === "string" ? value.query : defaults.query,
+        category: typeof value.category === "string" ? value.category : defaults.category,
+        modelType: typeof value.modelType === "string" ? value.modelType : defaults.modelType,
+        architecture: typeof value.architecture === "string" ? value.architecture : defaults.architecture,
+        includeNsfw: typeof value.includeNsfw === "boolean" ? value.includeNsfw : defaults.includeNsfw,
+        sort: value.sort === "recent" ? "recent" : "popular",
+      };
+    } catch {
+      return defaults;
+    }
+  });
+  const { provider, query, category, modelType, architecture, includeNsfw, sort } = hubPreferences;
+  const updateHubPreference = <K extends keyof typeof hubPreferences>(key: K, value: (typeof hubPreferences)[K]) => {
+    setHubPreferences((current) => ({ ...current, [key]: value }));
+  };
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("fisalimage.model-hub-settings", JSON.stringify(hubPreferences));
+    } catch {
+      // Keep the Model Hub usable when browser storage is unavailable.
+    }
+  }, [hubPreferences]);
   const [models, setModels] = useState<HubModel[]>([]);
   const [selected, setSelected] = useState<HubModel | null>(null);
   const [versionId, setVersionId] = useState("");
@@ -583,10 +615,10 @@ export function ModelHub({
   const findLoraBaseCheckpoint = () => {
     if (!selected || !loraBaseModel || !loraBaseArchitecture) return;
     setSelected(null);
-    setModelType("checkpoint");
-    setArchitecture(loraBaseArchitecture);
-    setCategory("");
-    setQuery(loraBaseModel);
+    updateHubPreference("modelType", "checkpoint");
+    updateHubPreference("architecture", loraBaseArchitecture);
+    updateHubPreference("category", "");
+    updateHubPreference("query", loraBaseModel);
     setRefresh((value) => value + 1);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -594,12 +626,13 @@ export function ModelHub({
   return (
     <section className="model-hub" aria-label="Model Hub">
       <header className="hub-heading">
+        <span className="hub-heading-copy">Browse community models. Downloads stay on your device.</span>
         <label className="hub-provider-picker">
           <span>PROVIDER</span>
           <select
             value={provider}
             onChange={(event) => {
-              setProvider(event.currentTarget.value as ProviderName);
+              updateHubPreference("provider", event.currentTarget.value as ProviderName);
               setSelected(null);
             }}
           >
@@ -617,17 +650,17 @@ export function ModelHub({
       {favoriteStyle && favoriteStyle !== "none" && (
         <aside className="hub-recommendation-note">
           Showing checkpoint recommendations for <strong>{favoriteStyle === "3d" ? "3D / CGI" : favoriteStyle}</strong> with Stable Diffusion 1.5 compatibility. These community labels are discovery hints; review model details and license before downloading.
-          <button onClick={() => { setCategory(""); setModelType(""); setArchitecture(""); setIncludeNsfw(false); }} type="button">Clear recommendation filters</button>
+          <button onClick={() => { updateHubPreference("category", ""); updateHubPreference("modelType", ""); updateHubPreference("architecture", ""); }} type="button">Clear recommendation filters</button>
         </aside>
       )}
 
       <nav className="hub-categories" aria-label="Model categories">
-        <button className={!category ? "selected" : ""} onClick={() => setCategory("")} type="button">Featured</button>
+        <button className={!category ? "selected" : ""} onClick={() => updateHubPreference("category", "")} type="button">Featured</button>
         {categories.map((item) => (
           <button
             className={category === item ? "selected" : ""}
             key={item}
-            onClick={() => setCategory(category === item ? "" : item)}
+            onClick={() => updateHubPreference("category", category === item ? "" : item)}
             type="button"
           >
             {item}
@@ -639,11 +672,11 @@ export function ModelHub({
         <label className="hub-search">
           <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.4" /><path d="m16 16 4.2 4.2" /></svg>
           <input
-            onChange={(event) => setQuery(event.currentTarget.value)}
+            onChange={(event) => updateHubPreference("query", event.currentTarget.value)}
             placeholder="Search models by name, creator, or tag"
             value={query}
           />
-          {query && <button aria-label="Clear search" className="hub-search-clear" onClick={() => setQuery("")} type="button">&#x00D7;</button>}
+          {query && <button aria-label="Clear search" className="hub-search-clear" onClick={() => updateHubPreference("query", "")} type="button">&#x00D7;</button>}
         </label>
         <details className="hub-filter-menu">
           <summary>
@@ -654,21 +687,21 @@ export function ModelHub({
           <div className="hub-filter-popover">
             <div className="hub-filter-popover-heading">
               <strong>Refine results</strong>
-              <button disabled={activeFilterCount === 0} onClick={() => { setModelType(""); setArchitecture(""); setSort("popular"); setIncludeNsfw(false); }} type="button">Clear</button>
+              <button disabled={activeFilterCount === 0} onClick={() => { updateHubPreference("modelType", ""); updateHubPreference("architecture", ""); updateHubPreference("sort", "popular"); updateHubPreference("includeNsfw", false); }} type="button">Clear</button>
             </div>
             <label className="hub-nsfw-filter">
-              <input checked={includeNsfw} onChange={(event) => setIncludeNsfw(event.currentTarget.checked)} type="checkbox" />
+              <input checked={includeNsfw} onChange={(event) => updateHubPreference("includeNsfw", event.currentTarget.checked)} type="checkbox" />
               <span><strong>Include Unfiltered / NSFW</strong><small>Off by default · includes adult-tagged model listings</small></span>
             </label>
-            <label><span>Type</span><select value={modelType} onChange={(event) => setModelType(event.currentTarget.value)}>
+            <label><span>Type</span><select value={modelType} onChange={(event) => updateHubPreference("modelType", event.currentTarget.value)}>
               <option value="">All types</option>
               {modelTypes.map((item) => <option key={item} value={item}>{item}</option>)}
             </select></label>
-            <label><span>Architecture</span><select value={architecture} onChange={(event) => setArchitecture(event.currentTarget.value)}>
+            <label><span>Architecture</span><select value={architecture} onChange={(event) => updateHubPreference("architecture", event.currentTarget.value)}>
               <option value="">All architectures</option>
               {architectures.map((item) => <option key={item} value={item}>{item}</option>)}
             </select></label>
-            <label><span>Sort</span><select value={sort} onChange={(event) => setSort(event.currentTarget.value)}>
+            <label><span>Sort</span><select value={sort} onChange={(event) => updateHubPreference("sort", event.currentTarget.value)}>
               <option value="popular">Popularity</option>
               <option value="recent">Recently updated</option>
             </select></label>

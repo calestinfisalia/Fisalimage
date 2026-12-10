@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="760" viewBox="0 0 960 760" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="960" y2="760" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#08090D"/><stop offset="1" stop-color="#11111A"/>
+    </linearGradient>
+    <linearGradient id="card" x1="188" y1="86" x2="762" y2="676" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#181823"/><stop offset="1" stop-color="#101116"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="250" y1="0" x2="720" y2="0" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9278FF"/><stop offset="1" stop-color="#678CF5"/>
+    </linearGradient>
+    <filter id="shadow" x="120" y="40" width="720" height="700" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
+      <feFlood flood-opacity="0" result="BackgroundImageFix"/><feGaussianBlur in="BackgroundImageFix" stdDeviation="22"/>
+      <feComposite in2="SourceAlpha" operator="in" result="effect1_backgroundBlur"/><feColorMatrix in="SourceAlpha" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+      <feOffset dy="12"/><feGaussianBlur stdDeviation="18"/><feComposite in2="hardAlpha" operator="out"/><feColorMatrix values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.45 0"/><feBlend in2="effect1_backgroundBlur" result="effect2_dropShadow"/><feBlend in="SourceGraphic" in2="effect2_dropShadow" result="shape"/>
+    </filter>
+  </defs>
+  <rect width="960" height="760" rx="24" fill="url(#bg)"/>
+  <circle cx="170" cy="126" r="155" fill="#7760EA" fill-opacity=".08"/>
+  <circle cx="820" cy="656" r="210" fill="#4E7AE9" fill-opacity=".06"/>
+  <g filter="url(#shadow)">
+    <rect x="190" y="68" width="580" height="624" rx="20" fill="url(#card)" stroke="#484263"/>
+    <text x="226" y="112" fill="#A995FF" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" letter-spacing="2">FIRST RUN SETUP</text>
+    <text x="226" y="157" fill="#F3F1FF" font-family="Segoe UI, Arial, sans-serif" font-size="28" font-weight="600">Runtime is not installed</text>
+    <text x="226" y="188" fill="#AAA9BA" font-family="Segoe UI, Arial, sans-serif" font-size="13">Fisalimage needs Python and local inference packages to run the backend.</text>
+    <text x="226" y="208" fill="#AAA9BA" font-family="Segoe UI, Arial, sans-serif" font-size="13">Would you like to download and install them now?</text>
+
+    <rect x="226" y="232" width="508" height="154" rx="13" fill="#FFFFFF" fill-opacity=".025" stroke="#343343"/>
+    <text x="246" y="260" fill="#E6E4EF" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="650">Components to be installed</text>
+    <circle cx="251" cy="283" r="2.4" fill="#A995FF"/><text x="263" y="287" fill="#B9B7C7" font-family="Segoe UI, Arial, sans-serif" font-size="12">CPython 3.14.10 x64</text>
+    <circle cx="251" cy="306" r="2.4" fill="#A995FF"/><text x="263" y="310" fill="#B9B7C7" font-family="Segoe UI, Arial, sans-serif" font-size="12">PyTorch 2.11.0 with CUDA 12.8</text>
+    <circle cx="251" cy="329" r="2.4" fill="#A995FF"/><text x="263" y="333" fill="#B9B7C7" font-family="Segoe UI, Arial, sans-serif" font-size="12">Diffusers 0.43.0 and Transformers 5.26.0</text>
+    <circle cx="251" cy="352" r="2.4" fill="#A995FF"/><text x="263" y="356" fill="#B9B7C7" font-family="Segoe UI, Arial, sans-serif" font-size="12">Accelerate 1.16.0, PEFT 0.22.0, and pinned backend packages</text>
+    <text x="246" y="375" fill="#858496" font-family="Segoe UI, Arial, sans-serif" font-size="10.5">About 12 GB free disk space is required. Runtime files stay in application data.</text>
+
+    <rect x="226" y="404" width="508" height="222" rx="13" fill="#1B1927" stroke="#514875"/>
+    <text x="246" y="432" fill="#E6E4EF" font-family="Segoe UI, Arial, sans-serif" font-size="13" font-weight="650">Downloading runtime files</text>
+
+    <rect x="246" y="447" width="468" height="58" rx="9" fill="#0F1017" stroke="#373449"/>
+    <text x="260" y="468" fill="#E6E4EF" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600">CPython 3.14.10 (Windows x64)</text>
+    <text x="695" y="468" text-anchor="end" fill="#B7A9FF" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700">64%</text>
+    <rect x="260" y="477" width="438" height="6" rx="3" fill="#302E3B"/><rect x="260" y="477" width="280" height="6" rx="3" fill="url(#accent)"/>
+    <text x="260" y="497" fill="#9896A9" font-family="Segoe UI, Arial, sans-serif" font-size="9.5">Downloading · 21 MB / 33 MB</text>
+
+    <rect x="246" y="513" width="468" height="58" rx="9" fill="#0F1017" stroke="#373449"/>
+    <text x="260" y="534" fill="#E6E4EF" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600">PyTorch 2.11.0 + CUDA 12.8</text>
+    <text x="695" y="534" text-anchor="end" fill="#B7A9FF" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700">31%</text>
+    <rect x="260" y="543" width="438" height="6" rx="3" fill="#302E3B"/><rect x="260" y="543" width="136" height="6" rx="3" fill="url(#accent)"/>
+    <text x="260" y="563" fill="#9896A9" font-family="Segoe UI, Arial, sans-serif" font-size="9.5">Downloading · 860 MB / 2.77 GB</text>
+
+    <rect x="246" y="579" width="468" height="32" rx="8" fill="#211D35" stroke="#5B4A8C"/>
+    <text x="260" y="599" fill="#E6E4EF" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="650">Overall setup progress</text>
+    <text x="698" y="599" text-anchor="end" fill="#B7A9FF" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="700">42%</text>
+    <rect x="246" y="617" width="468" height="6" rx="3" fill="#302E3B"/><rect x="246" y="617" width="197" height="6" rx="3" fill="url(#accent)"/>
+
+    <rect x="634" y="642" width="100" height="34" rx="9" fill="#191922" stroke="#3C394D"/>
+    <text x="684" y="664" text-anchor="middle" fill="#C3C0CF" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="600">Cancel</text>
+  </g>
+</svg>

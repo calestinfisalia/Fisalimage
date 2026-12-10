@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import type { FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent, PointerEvent } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
@@ -52,7 +52,7 @@ interface SelectedEmbedding {
   enabled: boolean;
 }
 
-interface InputImageAsset {
+export interface InputImageAsset {
   asset_id: string;
   filename: string;
   width: number;
@@ -78,7 +78,7 @@ interface GeneratePageProps {
   onOpenModelLibrary: () => void;
   onOpenQueue: () => void;
   onSystemStatusChange: (status: GenerationSystem | null) => void;
-  promptDraft: { prompt: string; negativePrompt: string } | null;
+  promptDraft: { prompt: string; negativePrompt: string; inputImage?: InputImageAsset } | null;
   onPromptDraftApplied: () => void;
 }
 
@@ -101,7 +101,7 @@ interface GenerationPreferences {
   selectedVaeId: string;
   selectedLoras: SelectedLoRA[];
   selectedEmbeddings: SelectedEmbedding[];
-  generationMode: "text2img" | "img2img";
+  generationMode: "text2img" | "img2img" | "inpaint";
   denoisingStrength: string;
   imageAspectRatio: ImageAspectRatio;
   imageLongEdge: string;
@@ -117,7 +117,7 @@ function readGenerationPreferences(): Partial<GenerationPreferences> {
     return {
       ...saved,
       // Input images are temporary app assets and aren't persisted with preferences.
-      generationMode: saved.generationMode === "img2img" ? "text2img" : saved.generationMode,
+      generationMode: saved.generationMode === "img2img" || saved.generationMode === "inpaint" ? "text2img" : saved.generationMode,
       selectedLoras: Array.isArray(saved.selectedLoras) ? saved.selectedLoras : [],
       selectedEmbeddings: Array.isArray(saved.selectedEmbeddings) ? saved.selectedEmbeddings : [],
     };
@@ -204,10 +204,14 @@ function isInputImageAsset(value: unknown): value is InputImageAsset {
 function imageToImageDimensions(
   imageWidth: number,
   imageHeight: number,
-  architecture: ArchitectureName | null,
+  _architecture: ArchitectureName | null,
 ): { width: number; height: number } {
-  const maxSide = architecture === "Stable Diffusion XL" ? 768 : 640;
-  return calculateImageDimensions(imageWidth, imageHeight, "source", maxSide);
+  return calculateImageDimensions(
+    imageWidth,
+    imageHeight,
+    "source",
+    Math.max(imageWidth, imageHeight),
+  );
 }
 
 function calculateImageDimensions(
@@ -567,9 +571,14 @@ export function GeneratePage({
   const [scheduler, setScheduler] = useState<SchedulerName>(savedPreferences.scheduler ?? "DPM++ 2M");
   const [selectedPromptPreset, setSelectedPromptPreset] = useState<string | null>(null);
   const [generationMode, setGenerationMode] =
-    useState<"text2img" | "img2img">(savedPreferences.generationMode ?? "text2img");
+    useState<"text2img" | "img2img" | "inpaint">(savedPreferences.generationMode ?? "text2img");
   const [denoisingStrength, setDenoisingStrength] = useState(savedPreferences.denoisingStrength ?? "0.55");
   const [inputImage, setInputImage] = useState<InputImageAsset | null>(null);
+  const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const maskPaintedRef = useRef(false);
+  const drawingMaskRef = useRef(false);
+  const [maskBrushSize, setMaskBrushSize] = useState(40);
+  const [maskRevision, setMaskRevision] = useState(0);
   const [isDraggingInput, setIsDraggingInput] = useState(false);
   const [selectedImagePreset, setSelectedImagePreset] = useState<string | null>(null);
   const [imageAspectRatio, setImageAspectRatio] = useState<ImageAspectRatio>(savedPreferences.imageAspectRatio ?? "source");
@@ -651,12 +660,6 @@ export function GeneratePage({
 
   const applyImagePreset = (presetId: "preserve" | "subtle" | "major") => {
     if (!inputImage) return;
-    const longEdge = selectedArchitecture === "Stable Diffusion XL" ? 768 : 640;
-    const dimensions = imageToImageDimensions(inputImage.width, inputImage.height, selectedArchitecture);
-    setImageAspectRatio("source");
-    setImageLongEdge(String(longEdge));
-    setWidth(String(dimensions.width));
-    setHeight(String(dimensions.height));
     setDenoisingStrength(
       presetId === "preserve" ? "0.22" : presetId === "subtle" ? "0.35" : "0.8",
     );
@@ -690,10 +693,16 @@ export function GeneratePage({
     setSelectedImagePreset(presetId);
   };
 
+  const applyInpaintPreset = (presetId: "preserve" | "repair" | "replace") => {
+    const strength = presetId === "preserve" ? "0.45" : presetId === "repair" ? "0.65" : "0.8";
+    setDenoisingStrength(strength);
+    setSelectedImagePreset(`inpaint-${presetId}`);
+  };
+
   const applyImageSize = (
     aspectRatio: ImageAspectRatio,
     longEdge: number,
-    mode: "text2img" | "img2img" = generationMode,
+    mode: "text2img" | "img2img" | "inpaint" = generationMode,
   ) => {
     const resolvedAspectRatio =
       aspectRatio === "source" && mode === "text2img"
@@ -701,8 +710,8 @@ export function GeneratePage({
         : aspectRatio;
     setImageAspectRatio(resolvedAspectRatio);
     setImageLongEdge(String(longEdge));
-    const sourceImage = mode === "img2img" ? inputImage : null;
-    if (mode === "img2img" && !sourceImage) return;
+    const sourceImage = mode !== "text2img" ? inputImage : null;
+    if (mode !== "text2img" && !sourceImage) return;
     const dimensions = calculateImageDimensions(
       sourceImage?.width ?? 1,
       sourceImage?.height ?? 1,
@@ -945,7 +954,7 @@ export function GeneratePage({
       }
       setInputImage(body);
       setSelectedImagePreset(null);
-      const longEdge = selectedArchitecture === "Stable Diffusion XL" ? 768 : 640;
+      const longEdge = Math.max(body.width, body.height);
       const dimensions = imageToImageDimensions(body.width, body.height, selectedArchitecture);
       setImageAspectRatio("source");
       setImageLongEdge(String(longEdge));
@@ -978,6 +987,56 @@ export function GeneratePage({
     if (typeof selected === "string") await registerInputImage(selected);
   };
 
+  useEffect(() => {
+    maskPaintedRef.current = false;
+    setMaskRevision((revision) => revision + 1);
+    const canvas = maskCanvasRef.current;
+    if (canvas && inputImage) {
+      canvas.width = inputImage.width;
+      canvas.height = inputImage.height;
+      const context = canvas.getContext("2d");
+      context?.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  }, [inputImage, generationMode]);
+
+  const paintMaskAtPointer = (event: PointerEvent<HTMLCanvasElement>) => {
+    const canvas = event.currentTarget;
+    const rect = canvas.getBoundingClientRect();
+    const context = canvas.getContext("2d");
+    if (!context || !rect.width || !rect.height) return;
+    const x = ((event.clientX - rect.left) / rect.width) * canvas.width;
+    const y = ((event.clientY - rect.top) / rect.height) * canvas.height;
+    context.fillStyle = "#fff";
+    context.beginPath();
+    context.arc(x, y, (maskBrushSize * canvas.width) / rect.width / 2, 0, Math.PI * 2);
+    context.fill();
+    maskPaintedRef.current = true;
+    setMaskRevision((revision) => revision + 1);
+  };
+
+  const uploadInpaintingMask = async (): Promise<string | null> => {
+    const canvas = maskCanvasRef.current;
+    if (!inputImage || !canvas || !maskPaintedRef.current) {
+      throw new Error("Upload an image and paint over the area you want to repair.");
+    }
+    const exportCanvas = document.createElement("canvas");
+    exportCanvas.width = canvas.width;
+    exportCanvas.height = canvas.height;
+    const exportContext = exportCanvas.getContext("2d");
+    if (!exportContext) throw new Error("Could not prepare the inpainting mask.");
+    exportContext.fillStyle = "#000";
+    exportContext.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
+    exportContext.drawImage(canvas, 0, 0);
+    const response = await fetch(`${baseUrl}/api/v1/generation/input-image/data`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ data_url: exportCanvas.toDataURL("image/png"), filename: `mask-${inputImage.filename}.png` }),
+    });
+    const body = await jsonResponse(response);
+    if (!isInputImageAsset(body)) throw new Error("The backend returned invalid mask metadata.");
+    return body.asset_id;
+  };
+
   const submitGeneration = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
@@ -995,20 +1054,13 @@ export function GeneratePage({
       setError("A selected embedding is unavailable or missing a verified trigger token.");
       return;
     }
-    if (generationMode === "img2img" && !inputImage) {
-      setError("Choose an input image before starting Image-to-Image generation.");
-      return;
-    }
-    if (!selectedVaeIsValid) {
-      setError("The selected VAE is unavailable or unverified. Choose Automatic or confirm it in Model Library.");
-      return;
-    }
-    if (!selectedEmbeddingsAreValid) {
-      setError("A selected embedding is unavailable or missing a verified trigger token.");
+    if (generationMode !== "text2img" && !inputImage) {
+      setError("Choose a source image before generating.");
       return;
     }
     setSubmitting(true);
     try {
+      const maskImageAssetId = generationMode === "inpaint" ? await uploadInpaintingMask() : null;
       const response = await fetch(`${baseUrl}/api/v1/generation/jobs`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1029,7 +1081,8 @@ export function GeneratePage({
           generation_mode: generationMode,
           denoising_strength: Number(denoisingStrength),
           input_image_asset_id:
-            generationMode === "img2img" ? inputImage?.asset_id ?? null : null,
+            generationMode !== "text2img" ? inputImage?.asset_id ?? null : null,
+          mask_image_asset_id: maskImageAssetId,
           architecture: selectedArchitecture,
           memory_profile: memoryProfile,
         }),
@@ -1052,6 +1105,10 @@ export function GeneratePage({
       setError("Select a model and enter a prompt before adding a queue job.");
       return;
     }
+    if (generationMode !== "text2img" && !inputImage) {
+      setError("Choose a source image before adding this job to the queue.");
+      return;
+    }
     if (!selectedLorasAreValid) {
       setError(
         "A selected LoRA is no longer available or verified for SD 1.5. Remove it or confirm it in Model Library.",
@@ -1060,6 +1117,7 @@ export function GeneratePage({
     }
     setSubmitting(true);
     try {
+      const maskImageAssetId = generationMode === "inpaint" ? await uploadInpaintingMask() : null;
       const response = await fetch(`${baseUrl}/api/v1/generation/queue/jobs`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1080,7 +1138,8 @@ export function GeneratePage({
           generation_mode: generationMode,
           denoising_strength: Number(denoisingStrength),
           input_image_asset_id:
-            generationMode === "img2img" ? inputImage?.asset_id ?? null : null,
+            generationMode !== "text2img" ? inputImage?.asset_id ?? null : null,
+          mask_image_asset_id: maskImageAssetId,
           architecture: selectedArchitecture,
           memory_profile: memoryProfile,
         }),
@@ -1144,6 +1203,7 @@ export function GeneratePage({
     selectedEmbeddingsAreValid &&
     !submitting &&
     system?.current_generation_status === "idle" &&
+    (generationMode !== "inpaint" || (maskRevision >= 0 && maskPaintedRef.current)) &&
     !(activeJob && isActive(activeJob.status));
   const canQueue =
     backendReady &&
@@ -1154,13 +1214,14 @@ export function GeneratePage({
     selectedVaeIsValid &&
     selectedEmbeddingsAreValid &&
     !submitting &&
+    (generationMode !== "inpaint" || (maskRevision >= 0 && maskPaintedRef.current)) &&
     !(activeJob && isActive(activeJob.status));
   const controlsLocked =
     submitting ||
     (system !== null && system.current_generation_status !== "idle") ||
     Boolean(activeJob && isActive(activeJob.status));
   useEffect(() => {
-    if (generationMode !== "img2img" || controlsLocked) return;
+    if (generationMode === "text2img" || controlsLocked) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
     void getCurrentWebview().onDragDropEvent((event) => {
@@ -1217,8 +1278,20 @@ export function GeneratePage({
     setPrompt(promptDraft.prompt);
     setNegativePrompt(promptDraft.negativePrompt);
     setSelectedPromptPreset(null);
+    if (promptDraft.inputImage) {
+      setInputImage(promptDraft.inputImage);
+      setGenerationMode("inpaint");
+      setDenoisingStrength("0.45");
+      setSelectedImagePreset("inpaint-preserve");
+      setImageAspectRatio("source");
+      setImageLongEdge(String(Math.max(promptDraft.inputImage.width, promptDraft.inputImage.height)));
+      const dimensions = imageToImageDimensions(promptDraft.inputImage.width, promptDraft.inputImage.height, selectedArchitecture);
+      setWidth(String(dimensions.width));
+      setHeight(String(dimensions.height));
+      maskPaintedRef.current = false;
+    }
     onPromptDraftApplied();
-  }, [onPromptDraftApplied, promptDraft]);
+  }, [onPromptDraftApplied, promptDraft, selectedArchitecture]);
 
   return (
     <section className="generate-page" aria-label="Generate">
@@ -1310,7 +1383,7 @@ export function GeneratePage({
             <div className="lora-selector-heading">
               <div>
                 <strong>Generation mode</strong>
-                <span>Text-to-Image or Image-to-Image</span>
+                <span>Text-to-Image, Image-to-Image, or Inpainting</span>
               </div>
             </div>
             <div className="lora-options">
@@ -1333,6 +1406,7 @@ export function GeneratePage({
                   disabled={controlsLocked}
                   onChange={() => {
                     setGenerationMode("img2img");
+                  setSelectedImagePreset(null);
                     if (inputImage) {
                       applyImageSize(imageAspectRatio, Number(imageLongEdge), "img2img");
                     }
@@ -1342,7 +1416,22 @@ export function GeneratePage({
                 />
                 <span><strong>Image-to-Image</strong><small>Transform a PNG, JPEG, or WebP reference</small></span>
               </label>
+              <label className="lora-option">
+                <input checked={generationMode === "inpaint"} disabled={controlsLocked}
+                  onChange={() => {
+                    setGenerationMode("inpaint");
+                    setDenoisingStrength("0.45");
+                    setSelectedImagePreset("inpaint-preserve");
+                    if (inputImage) applyImageSize("source", Number(imageLongEdge), "inpaint");
+                  }} type="radio" name="generation-mode" />
+                <span><strong>Fix details (Inpainting)</strong><small>Paint over an area to regenerate only that part</small></span>
+              </label>
             </div>
+            {generationMode === "inpaint" && (
+              <p className="inpaint-compat-note">
+                Inpainting needs a checkpoint trained for inpainting. Most regular SD 1.5 and SDXL checkpoints do not include the required inpainting model; the app will explain if the selected checkpoint is incompatible.
+              </p>
+            )}
 
             {generationMode === "img2img" && (
               <section className="i2i-model-recommendation" aria-label="Image-to-Image model recommendations">
@@ -1377,7 +1466,7 @@ export function GeneratePage({
               </section>
             )}
 
-            {generationMode === "img2img" && (
+            {generationMode !== "text2img" && (
               <div className="lora-strength-list">
                 <button
                   className={`input-image-dropzone${isDraggingInput ? " dragging" : ""}`}
@@ -1407,14 +1496,75 @@ export function GeneratePage({
                     <small>
                       {inputImage.width}×{inputImage.height} · SHA-256 {inputImage.sha256.slice(0, 12)}
                     </small>
-                    <img
-                      className="input-image-preview"
-                      alt="Selected image-to-image input"
-                      src={`${baseUrl}/api/v1/generation/input-image/${inputImage.asset_id}/preview`}
-                    />
+                    {generationMode === "img2img" ? (
+                      <img className="input-image-preview" alt="Selected image-to-image input"
+                        src={`${baseUrl}/api/v1/generation/input-image/${inputImage.asset_id}/preview`} />
+                    ) : (
+                      <div className="inpaint-canvas-wrap">
+                        <img alt="Image to repair" src={`${baseUrl}/api/v1/generation/input-image/${inputImage.asset_id}/preview`} />
+                        <canvas ref={maskCanvasRef} aria-label="Paint over the area to repair"
+                          onPointerDown={(event) => { drawingMaskRef.current = true; event.currentTarget.setPointerCapture(event.pointerId); paintMaskAtPointer(event); }}
+                          onPointerMove={(event) => { if (drawingMaskRef.current) paintMaskAtPointer(event); }}
+                          onPointerUp={() => { drawingMaskRef.current = false; }}
+                          onPointerCancel={() => { drawingMaskRef.current = false; }} />
+                      </div>
+                    )}
+                    {generationMode === "inpaint" && (
+                      <div className="inpaint-tools">
+                        <label>Brush size · {maskBrushSize}px
+                          <input type="range" min="8" max="160" step="4" value={maskBrushSize}
+                            disabled={controlsLocked} onChange={(event) => setMaskBrushSize(Number(event.currentTarget.value))} />
+                        </label>
+                        <button type="button" disabled={controlsLocked} onClick={() => {
+                          const canvas = maskCanvasRef.current;
+                          const context = canvas?.getContext("2d");
+                          if (canvas && context) context.clearRect(0, 0, canvas.width, canvas.height);
+                          maskPaintedRef.current = false;
+                          setMaskRevision((revision) => revision + 1);
+                        }}>Clear mask</button>
+                        <small>Paint the entire area to change. The rest of the image stays protected.</small>
+                      </div>
+                    )}
                   </div>
                 )}
-                <div className="image-similarity-presets">
+                {generationMode === "inpaint" && inputImage && (
+                  <div className="image-similarity-presets">
+                    <div>
+                      <strong>How much should the masked area change?</strong>
+                      <span>For an outfit change, mask the whole garment and choose Replace area.</span>
+                    </div>
+                    <div className="image-similarity-options">
+                      <button
+                        aria-pressed={selectedImagePreset === "inpaint-preserve"}
+                        className={selectedImagePreset === "inpaint-preserve" ? "selected" : ""}
+                        disabled={controlsLocked}
+                        onClick={() => applyInpaintPreset("preserve")}
+                        type="button"
+                      >
+                        Keep close <small>Strength 0.45</small>
+                      </button>
+                      <button
+                        aria-pressed={selectedImagePreset === "inpaint-repair"}
+                        className={selectedImagePreset === "inpaint-repair" ? "selected" : ""}
+                        disabled={controlsLocked}
+                        onClick={() => applyInpaintPreset("repair")}
+                        type="button"
+                      >
+                        Repair details <small>Strength 0.65</small>
+                      </button>
+                      <button
+                        aria-pressed={selectedImagePreset === "inpaint-replace"}
+                        className={selectedImagePreset === "inpaint-replace" ? "selected" : ""}
+                        disabled={controlsLocked}
+                        onClick={() => applyInpaintPreset("replace")}
+                        type="button"
+                      >
+                        Replace area <small>Strength 0.80</small>
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {generationMode === "img2img" && <div className="image-similarity-presets">
                   <div>
                     <strong>How much should change?</strong>
                     <span>Choose how strongly the prompt can change the input image.</span>
@@ -1448,14 +1598,17 @@ export function GeneratePage({
                       Major changes <small>Strength 0.80</small>
                     </button>
                   </div>
-                </div>
+                </div>}
                 <label>
                   <span>Denoising strength · {Number(denoisingStrength).toFixed(2)}</span>
                   <input
                     disabled={controlsLocked}
                     max="1"
                     min="0"
-                    onChange={(event) => setDenoisingStrength(event.currentTarget.value)}
+                    onChange={(event) => {
+                      setDenoisingStrength(event.currentTarget.value);
+                      setSelectedImagePreset(null);
+                    }}
                     step="0.05"
                     type="range"
                     value={denoisingStrength}
@@ -1470,7 +1623,7 @@ export function GeneratePage({
             <label>
               <span>Aspect ratio</span>
               <select
-                disabled={controlsLocked || (generationMode === "img2img" && !inputImage)}
+                disabled={controlsLocked || (generationMode !== "text2img" && !inputImage)}
                 onChange={(event) =>
                   applyImageSize(
                     event.currentTarget.value as ImageAspectRatio,
@@ -1479,7 +1632,7 @@ export function GeneratePage({
                 }
                 value={displayedAspectRatio}
               >
-                {generationMode === "img2img" && (
+                {generationMode !== "text2img" && (
                   <option value="source">{inputImage ? "Match input" : "Match input (upload first)"}</option>
                 )}
                 {imageAspectRatios.filter((ratio) => ratio.value !== "source").map((ratio) => (
@@ -1490,7 +1643,7 @@ export function GeneratePage({
             <label>
               <span>Long edge resolution</span>
               <select
-                disabled={controlsLocked || (generationMode === "img2img" && !inputImage)}
+                disabled={controlsLocked || (generationMode !== "text2img" && !inputImage)}
                 onChange={(event) =>
                   (() => {
                     const edge = Number(event.currentTarget.value);
@@ -1500,7 +1653,12 @@ export function GeneratePage({
                 }
                 value={imageLongEdge}
               >
-                  {imageLongEdges.map((edge) => (
+                {!imageLongEdges.includes(Number(imageLongEdge)) && (
+                  <option key="custom-resolution" value={imageLongEdge}>
+                    {imageLongEdge}px{inputImage ? " · Match input resolution" : " · Saved resolution"}
+                  </option>
+                )}
+                {imageLongEdges.map((edge) => (
                   <option key={edge} value={edge}>{edge === 1920 ? "1920px · Full HD long edge" : `${edge}px`}</option>
                 ))}
               </select>

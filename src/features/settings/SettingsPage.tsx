@@ -313,9 +313,11 @@ function isMigrationJob(value: unknown): value is MigrationJob {
 export function SettingsPage({
   baseUrl,
   backendReady,
+  onOpenSD15ConfigSetup,
 }: {
   baseUrl: string;
   backendReady: boolean;
+  onOpenSD15ConfigSetup: () => void;
 }) {
   const [settings, setSettings] = useState<StorageSettings | null>(null);
   const [preview, setPreview] = useState<MigrationPreview | null>(null);
@@ -711,6 +713,14 @@ export function SettingsPage({
 
   return (
     <section className="settings-page" aria-label="Settings">
+      <section className="settings-panel" aria-labelledby="sd15-support-title">
+        <div className="settings-panel-heading">
+          <div><span>LOCAL INFERENCE</span><h2 id="sd15-support-title">SD 1.5 support files</h2></div>
+          <span>{backendReady ? "Managed locally" : "Backend unavailable"}</span>
+        </div>
+        <p>Download the configuration and tokenizer files needed by SD 1.5 checkpoints. This does not download model weights.</p>
+        <button disabled={!backendReady} onClick={onOpenSD15ConfigSetup} type="button">Check or download support files</button>
+      </section>
 
       {!backendReady && <div className="settings-message error">Connect the local backend to manage storage.</div>}
 

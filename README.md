@@ -214,11 +214,15 @@ downloaded by setup:
 ```
 
 Diffusers needs the standard SD 1.5 pipeline configuration and CLIP tokenizer
-files in addition to the local checkpoint. The app searches only its local
-Hugging Face cache and never downloads those files during inference. To provide
-a local configuration directory, set `FISALIA_SD15_CONFIG_DIR`; the following
-optional command fetches only configuration/tokenizer text files, not model
-weights:
+files in addition to the local checkpoint. If these support files are missing,
+Fisalimage asks whether to download them. The download contains configuration
+and tokenizer files only; it does not download or replace model checkpoints.
+Files are stored under `app-data\huggingface` beside the installation data and
+are fetched only after the user agrees. Existing users are prompted again after
+an app update if the files are still missing. Inference itself remains local-only.
+For a manually supplied local configuration directory, set
+`FISALIA_SD15_CONFIG_DIR`; the following optional command fetches only
+configuration/tokenizer text files, not model weights:
 
 ```powershell
 hf download stable-diffusion-v1-5/stable-diffusion-v1-5 --include model_index.json "*.json" "*.txt" "*.model" --local-dir "$env:LOCALAPPDATA\Fisalia\ImageStudio\sd15-config"

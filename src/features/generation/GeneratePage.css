@@ -435,6 +435,48 @@
   object-fit: contain;
 }
 
+.inpaint-canvas-wrap {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #08090d;
+  touch-action: none;
+}
+
+.inpaint-canvas-wrap img {
+  display: block;
+  width: 100%;
+  object-fit: contain;
+}
+
+.inpaint-canvas-wrap canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: .38;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.inpaint-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.inpaint-tools label, .inpaint-tools small { grid-column: 1 / -1; }
+
+.inpaint-compat-note {
+  margin: 10px 0 0;
+  color: var(--muted, #aaa);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .image-size-presets {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1092,8 +1134,10 @@
 
 .generation-live-preview-tile > img {
   display: block;
-  width: 100%;
-  height: 100%;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
   transition: filter 350ms ease;
 }
@@ -1117,8 +1161,10 @@
 
 .generation-live-preview-open img {
   display: block;
-  width: 100%;
-  height: 100%;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
 }
 

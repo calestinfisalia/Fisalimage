@@ -53,13 +53,14 @@ export interface GenerationJob {
   embeddings: GenerationEmbedding[];
   architecture: ArchitectureName;
   memory_profile: MemoryProfile;
-  generation_mode: "text2img" | "img2img";
+  generation_mode: "text2img" | "img2img" | "inpaint";
   denoising_strength: number;
   input_image_asset_id: string | null;
   input_image_filename: string | null;
   input_image_width: number | null;
   input_image_height: number | null;
   input_image_sha256: string | null;
+  mask_image_asset_id: string | null;
   status: JobStatus;
   progress: number;
   current_step: number;
@@ -158,12 +159,14 @@ export function isGenerationJob(value: unknown): value is GenerationJob {
       value.memory_profile === "low_vram") &&
     (value.generation_mode === undefined ||
       value.generation_mode === "text2img" ||
-      value.generation_mode === "img2img") &&
+      value.generation_mode === "img2img" ||
+      value.generation_mode === "inpaint") &&
     (value.denoising_strength === undefined ||
       typeof value.denoising_strength === "number") &&
     (value.input_image_asset_id === undefined ||
       typeof value.input_image_asset_id === "string" ||
       value.input_image_asset_id === null) &&
+    (value.mask_image_asset_id === undefined || typeof value.mask_image_asset_id === "string" || value.mask_image_asset_id === null) &&
     typeof value.status === "string" &&
     statuses.some((status) => status === value.status) &&
     typeof value.progress === "number" &&

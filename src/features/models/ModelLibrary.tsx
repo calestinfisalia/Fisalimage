@@ -8,6 +8,7 @@ interface ModelLibraryProps {
   baseUrl: string;
   backendReady: boolean;
   onModelsChanged: () => void;
+  onOpenRuntimeSettings: () => void;
 }
 
 type ModelSort = "recent" | "oldest" | "name" | "size";
@@ -415,6 +416,7 @@ export function ModelLibrary({
   baseUrl,
   backendReady,
   onModelsChanged,
+  onOpenRuntimeSettings,
 }: ModelLibraryProps) {
   const [models, setModels] = useState<ModelSummary[]>([]);
   const [runtime, setRuntime] = useState<ModelRuntime>({
@@ -437,6 +439,7 @@ export function ModelLibrary({
     useState<number | null>(null);
   const [runtimeBusyId, setRuntimeBusyId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [runtimeHelp, setRuntimeHelp] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -674,13 +677,21 @@ export function ModelLibrary({
         throw new Error("The model runtime returned an unexpected response.");
       }
       setRuntime(payload);
+      setRuntimeHelp(null);
       setNotice(
         action === "load"
           ? `${model.filename} is loaded and ready.`
           : `${model.filename} was unloaded.`,
       );
     } catch (runtimeError) {
-      setError(describeError(runtimeError));
+      const message = describeError(runtimeError);
+      setError(message);
+      const normalized = message.toLocaleLowerCase();
+      setRuntimeHelp(
+        ["modulenotfounderror", "no module named", "cannot import name", "inference runtime dependency", "inference dependencies", "runtime dependencies"].some((hint) => normalized.includes(hint))
+          ? message
+          : null,
+      );
       setRuntime({
         model_id: null,
         model_filename: null,
@@ -807,6 +818,17 @@ export function ModelLibrary({
         </span>
         <span>FILES ARE STORED LOCALLY</span>
       </div>
+
+      {runtimeHelp && (
+        <aside className="model-runtime-help" role="status">
+          <div>
+            <strong>An inference runtime component may be missing.</strong>
+            <p>{runtimeHelp}</p>
+            <span>Open Runtime settings to review or install the managed inference runtime. This does not download another copy of the model.</span>
+          </div>
+          <button className="model-button" onClick={onOpenRuntimeSettings} type="button">Open Runtime settings</button>
+        </aside>
+      )}
 
       {loading && models.length === 0 ? (
         <div className="model-empty-state">

@@ -95,6 +95,7 @@ class InferenceEngine(Protocol):
         vae: ModelRecord | None = None,
         embeddings: Sequence[tuple[ModelRecord, bool]] = (),
         input_image: dict[str, Any] | None = None,
+        input_mask: dict[str, Any] | None = None,
         denoising_strength: float = 0.55,
     ) -> Image.Image: ...
 
@@ -112,6 +113,7 @@ class StableDiffusion15Engine:
         self._active_embedding_ids: list[int] = []
         self._i2i_pipeline: Any | None = None
         self._i2i_pipeline_model_path: Path | None = None
+        self._i2i_pipeline_kind: str | None = None
 
     @staticmethod
     def _system_gpu_info() -> dict[str, int | None]:
@@ -280,8 +282,8 @@ class StableDiffusion15Engine:
         ) as error:
             raise InferenceUnavailableError(
                 "Local SD 1.5 pipeline configuration/tokenizer files are missing. "
-                "Set FISALIA_SD15_CONFIG_DIR to a local Diffusers SD 1.5 "
-                "configuration directory; the application does not download them."
+                "Accept the SD 1.5 support-file download prompt in Fisalimage, or set "
+                "FISALIA_SD15_CONFIG_DIR to a local Diffusers SD 1.5 configuration directory."
             ) from error
 
     def _load_pipeline(self, model_path: Path) -> Any:
@@ -346,10 +348,55 @@ class StableDiffusion15Engine:
                 f"image-to-image pipeline: {error}"
             ) from error
 
+    def _load_inpaint_pipeline(self, model_path: Path) -> Any:
+        torch = self._torch()
+        diffusers = importlib.import_module("diffusers")
+        if not torch.cuda.is_available():
+            raise InferenceUnavailableError("CUDA is required for inpainting.")
+        try:
+            pipeline = diffusers.StableDiffusionInpaintPipeline.from_single_file(
+                str(model_path), config=str(self._configuration_directory()),
+                torch_dtype=torch.float16, use_safetensors=True, local_files_only=True,
+            )
+            pipeline.vae.enable_slicing()
+            pipeline.enable_model_cpu_offload()
+            pipeline.set_progress_bar_config(disable=True)
+            self._checkpoint_vae = pipeline.vae
+            return pipeline
+        except (ImportError, OSError, RuntimeError, ValueError) as error:
+            raise InferenceUnavailableError(
+                "This checkpoint cannot be used for SD 1.5 inpainting. Choose a dedicated "
+                "Stable Diffusion 1.5 inpainting checkpoint (with a 9-channel inpainting UNet). "
+                f"Details: {error}"
+            ) from error
+
+    def _get_inpaint_pipeline(self, model_path: Path) -> Any:
+        if self._i2i_pipeline is not None and self._i2i_pipeline_model_path == model_path and self._i2i_pipeline_kind == "inpaint":
+            return self._i2i_pipeline
+        self._pipeline = None
+        self._pipeline_model_path = None
+        self._i2i_pipeline = None
+        self._i2i_pipeline_model_path = None
+        self._i2i_pipeline_kind = None
+        self._checkpoint_vae = None
+        self._active_vae_path = None
+        self._active_vae_model_id = None
+        self._active_vae_filename = None
+        self._active_embedding_ids = []
+        self._active_lora_adapters.clear()
+        gc.collect()
+        torch = self._torch()
+        if torch.cuda.is_available(): torch.cuda.empty_cache()
+        self._i2i_pipeline = self._load_inpaint_pipeline(model_path)
+        self._i2i_pipeline_model_path = model_path
+        self._i2i_pipeline_kind = "inpaint"
+        return self._i2i_pipeline
+
     def _get_i2i_pipeline(self, model_path: Path) -> Any:
         if (
             self._i2i_pipeline is not None
             and self._i2i_pipeline_model_path == model_path
+            and self._i2i_pipeline_kind == "img2img"
         ):
             return self._i2i_pipeline
         # Text-to-image and image-to-image pipelines maintain separate VAE
@@ -358,6 +405,7 @@ class StableDiffusion15Engine:
         self._pipeline_model_path = None
         self._i2i_pipeline = None
         self._i2i_pipeline_model_path = None
+        self._i2i_pipeline_kind = None
         self._checkpoint_vae = None
         self._active_vae_path = None
         self._active_vae_model_id = None
@@ -370,6 +418,7 @@ class StableDiffusion15Engine:
             torch.cuda.empty_cache()
         self._i2i_pipeline = self._load_img2img_pipeline(model_path)
         self._i2i_pipeline_model_path = model_path
+        self._i2i_pipeline_kind = "img2img"
         return self._i2i_pipeline
 
     def _get_pipeline(self, model_path: Path) -> Any:
@@ -380,6 +429,7 @@ class StableDiffusion15Engine:
         self._pipeline_model_path = None
         self._i2i_pipeline = None
         self._i2i_pipeline_model_path = None
+        self._i2i_pipeline_kind = None
         self._checkpoint_vae = None
         self._active_vae_path = None
         self._active_vae_model_id = None
@@ -404,6 +454,7 @@ class StableDiffusion15Engine:
             self._pipeline_model_path = None
             self._i2i_pipeline = None
             self._i2i_pipeline_model_path = None
+            self._i2i_pipeline_kind = None
             self._checkpoint_vae = None
             self._active_vae_path = None
             self._active_vae_model_id = None
@@ -556,6 +607,7 @@ class StableDiffusion15Engine:
         vae: ModelRecord | None = None,
         embeddings: Sequence[tuple[ModelRecord, bool]] = (),
         input_image: dict[str, Any] | None = None,
+        input_mask: dict[str, Any] | None = None,
         denoising_strength: float = 0.55,
     ) -> Image.Image:
         with self._lock:
@@ -565,7 +617,9 @@ class StableDiffusion15Engine:
             torch = self._torch()
             pipeline: Any | None = None
             try:
-                if request.generation_mode == "img2img":
+                if request.generation_mode == "inpaint":
+                    pipeline = self._get_inpaint_pipeline(Path(model.file_path))
+                elif request.generation_mode == "img2img":
                     pipeline = self._get_i2i_pipeline(Path(model.file_path))
                 else:
                     pipeline = self._get_pipeline(Path(model.file_path))
@@ -679,16 +733,34 @@ class StableDiffusion15Engine:
                                 (request.width, request.height),
                                 method=Image.Resampling.LANCZOS,
                             )
-                        result = pipeline(
-                            prompt=request.prompt,
-                            negative_prompt=request.negative_prompt,
-                            image=initial_image,
-                            strength=denoising_strength,
-                            num_inference_steps=request.steps,
-                            guidance_scale=request.guidance_scale,
-                            generator=generator,
-                            callback_on_step_end=on_step_end,
-                        )
+                        if request.generation_mode == "inpaint":
+                            if input_mask is None:
+                                raise InferenceUnavailableError("The inpainting mask is missing.")
+                            with Image.open(input_mask["path"]) as source_mask:
+                                mask_image = ImageOps.fit(
+                                    source_mask.convert("L"),
+                                    (request.width, request.height),
+                                    method=Image.Resampling.NEAREST,
+                                )
+                            result = pipeline(
+                                prompt=request.prompt, negative_prompt=request.negative_prompt,
+                                image=initial_image, mask_image=mask_image,
+                                width=request.width, height=request.height,
+                                strength=denoising_strength, num_inference_steps=request.steps,
+                                guidance_scale=request.guidance_scale, generator=generator,
+                                callback_on_step_end=on_step_end,
+                            )
+                        else:
+                            result = pipeline(
+                                prompt=request.prompt,
+                                negative_prompt=request.negative_prompt,
+                                image=initial_image,
+                                strength=denoising_strength,
+                                num_inference_steps=request.steps,
+                                guidance_scale=request.guidance_scale,
+                                generator=generator,
+                                callback_on_step_end=on_step_end,
+                            )
                     else:
                         result = pipeline(
                             prompt=request.prompt,
@@ -801,6 +873,7 @@ class ArchitectureInferenceEngine:
         vae: ModelRecord | None = None,
         embeddings: Sequence[tuple[ModelRecord, bool]] = (),
         input_image: dict[str, Any] | None = None,
+        input_mask: dict[str, Any] | None = None,
         denoising_strength: float = 0.55,
     ) -> Image.Image:
         if model.architecture == "Stable Diffusion XL":
@@ -814,6 +887,7 @@ class ArchitectureInferenceEngine:
                 vae=vae,
                 embeddings=embeddings,
                 input_image=input_image,
+                input_mask=input_mask,
                 denoising_strength=denoising_strength,
             )
         if model.architecture == "Stable Diffusion 1.5":
@@ -827,6 +901,7 @@ class ArchitectureInferenceEngine:
                 vae=vae,
                 embeddings=embeddings,
                 input_image=input_image,
+                input_mask=input_mask,
                 denoising_strength=denoising_strength,
             )
         raise InferenceUnavailableError(
@@ -847,6 +922,7 @@ class StableDiffusionXLEngine:
         self._active_lora_adapters: list[str] = []
         self._i2i_pipeline: Any | None = None
         self._i2i_pipeline_model_path: Path | None = None
+        self._i2i_pipeline_kind: str | None = None
 
     @staticmethod
     def _torch() -> Any:
@@ -1017,6 +1093,7 @@ class StableDiffusionXLEngine:
             self._pipeline is not None
             and self._pipeline_model_path == model_path
             and self._pipeline_memory_profile == memory_profile
+            and self._i2i_pipeline_kind == "img2img"
         ):
             return self._pipeline
         # SDXL text-to-image and image-to-image pipelines share VAE and LoRA
@@ -1025,6 +1102,7 @@ class StableDiffusionXLEngine:
         # remain resident after switching modes.
         self._i2i_pipeline = None
         self._i2i_pipeline_model_path = None
+        self._i2i_pipeline_kind = None
         self._pipeline = None
         self._pipeline_model_path = None
         self._checkpoint_vae = None
@@ -1064,6 +1142,26 @@ class StableDiffusionXLEngine:
                 f"image-to-image pipeline: {error}"
             ) from error
 
+    def _load_inpaint_pipeline(self, model_path: Path, memory_profile: str) -> Any:
+        torch = self._torch()
+        diffusers = importlib.import_module("diffusers")
+        if not torch.cuda.is_available():
+            raise InferenceUnavailableError("CUDA is required for SDXL inpainting.")
+        try:
+            pipeline = diffusers.StableDiffusionXLInpaintPipeline.from_single_file(
+                str(model_path), torch_dtype=torch.float16, use_safetensors=True,
+                local_files_only=True,
+            )
+            self._configure_memory_profile(pipeline, memory_profile)
+            self._checkpoint_vae = pipeline.vae
+            return pipeline
+        except (ImportError, OSError, RuntimeError, ValueError) as error:
+            raise InferenceUnavailableError(
+                "This checkpoint cannot be used for SDXL inpainting. Choose a dedicated "
+                "SDXL inpainting checkpoint (with an inpainting UNet). "
+                f"Details: {error}"
+            ) from error
+
     def _get_i2i_pipeline(
         self,
         model_path: Path,
@@ -1079,6 +1177,7 @@ class StableDiffusionXLEngine:
         self._pipeline_model_path = None
         self._i2i_pipeline = None
         self._i2i_pipeline_model_path = None
+        self._i2i_pipeline_kind = None
         self._checkpoint_vae = None
         self._active_vae_path = None
         self._active_vae_model_id = None
@@ -1091,6 +1190,36 @@ class StableDiffusionXLEngine:
             torch.cuda.empty_cache()
         self._i2i_pipeline = self._load_i2i_pipeline(model_path, memory_profile)
         self._i2i_pipeline_model_path = model_path
+        self._i2i_pipeline_kind = "img2img"
+        self._pipeline_memory_profile = memory_profile
+        return self._i2i_pipeline
+
+    def _get_inpaint_pipeline(self, model_path: Path, memory_profile: str) -> Any:
+        if (
+            self._i2i_pipeline is not None
+            and self._i2i_pipeline_model_path == model_path
+            and self._pipeline_memory_profile == memory_profile
+            and self._i2i_pipeline_kind == "inpaint"
+        ):
+            return self._i2i_pipeline
+        self._pipeline = None
+        self._pipeline_model_path = None
+        self._i2i_pipeline = None
+        self._i2i_pipeline_model_path = None
+        self._i2i_pipeline_kind = None
+        self._checkpoint_vae = None
+        self._active_vae_path = None
+        self._active_vae_model_id = None
+        self._active_vae_filename = None
+        self._active_lora_adapters.clear()
+        self._pipeline_memory_profile = None
+        gc.collect()
+        torch = self._torch()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        self._i2i_pipeline = self._load_inpaint_pipeline(model_path, memory_profile)
+        self._i2i_pipeline_model_path = model_path
+        self._i2i_pipeline_kind = "inpaint"
         self._pipeline_memory_profile = memory_profile
         return self._i2i_pipeline
 
@@ -1104,6 +1233,7 @@ class StableDiffusionXLEngine:
             self._pipeline_model_path = None
             self._i2i_pipeline = None
             self._i2i_pipeline_model_path = None
+            self._i2i_pipeline_kind = None
             self._checkpoint_vae = None
             self._active_vae_path = None
             self._active_vae_model_id = None
@@ -1177,6 +1307,7 @@ class StableDiffusionXLEngine:
         vae: ModelRecord | None = None,
         embeddings: Sequence[tuple[ModelRecord, bool]] = (),
         input_image: dict[str, Any] | None = None,
+        input_mask: dict[str, Any] | None = None,
         denoising_strength: float = 0.55,
     ) -> Image.Image:
         if embeddings:
@@ -1189,7 +1320,11 @@ class StableDiffusionXLEngine:
             torch = self._torch()
             pipeline: Any | None = None
             try:
-                if input_image is not None:
+                if request.generation_mode == "inpaint":
+                    pipeline = self._get_inpaint_pipeline(
+                        Path(model.file_path), request.memory_profile
+                    )
+                elif input_image is not None:
                     pipeline = self._get_i2i_pipeline(
                         Path(model.file_path),
                         request.memory_profile,
@@ -1292,16 +1427,32 @@ class StableDiffusionXLEngine:
                                 (request.width, request.height),
                                 method=Image.Resampling.LANCZOS,
                             )
-                        result = pipeline(
-                            prompt=request.prompt,
-                            negative_prompt=request.negative_prompt,
-                            image=initial_image,
-                            strength=denoising_strength,
-                            num_inference_steps=request.steps,
-                            guidance_scale=request.guidance_scale,
-                            generator=generator,
-                            callback_on_step_end=on_step_end,
-                        )
+                        if request.generation_mode == "inpaint":
+                            if input_mask is None:
+                                raise InferenceUnavailableError("The inpainting mask is missing.")
+                            with Image.open(input_mask["path"]) as source_mask:
+                                mask_image = ImageOps.fit(
+                                    source_mask.convert("L"), (request.width, request.height),
+                                    method=Image.Resampling.NEAREST,
+                                )
+                            result = pipeline(
+                                prompt=request.prompt, negative_prompt=request.negative_prompt,
+                                image=initial_image, mask_image=mask_image,
+                                width=request.width,
+                                height=request.height,
+                                original_size=(request.height, request.width),
+                                target_size=(request.height, request.width),
+                                strength=denoising_strength, num_inference_steps=request.steps,
+                                guidance_scale=request.guidance_scale, generator=generator,
+                                callback_on_step_end=on_step_end,
+                            )
+                        else:
+                            result = pipeline(
+                                prompt=request.prompt, negative_prompt=request.negative_prompt,
+                                image=initial_image, strength=denoising_strength,
+                                num_inference_steps=request.steps, guidance_scale=request.guidance_scale,
+                                generator=generator, callback_on_step_end=on_step_end,
+                            )
                     else:
                         result = pipeline(
                             prompt=request.prompt,

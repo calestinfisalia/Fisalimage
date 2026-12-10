@@ -1,5 +1,6 @@
 import json
 import hashlib
+import base64
 import logging
 import os
 import re
@@ -107,6 +108,7 @@ class GenerationJob:
     input_image_width: int | None
     input_image_height: int | None
     input_image_sha256: str | None
+    mask_image_asset_id: str | None
     status: GenerationStatus
     progress: float
     current_step: int
@@ -209,6 +211,7 @@ class GenerationStore:
                         input_image_width INTEGER,
                         input_image_height INTEGER,
                         input_image_sha256 TEXT,
+                        mask_image_asset_id TEXT,
                         status TEXT NOT NULL,
                         progress REAL NOT NULL,
                         current_step INTEGER NOT NULL,
@@ -270,6 +273,7 @@ class GenerationStore:
                     "input_image_width": "INTEGER",
                     "input_image_height": "INTEGER",
                     "input_image_sha256": "TEXT",
+                    "mask_image_asset_id": "TEXT",
                 }.items():
                     if column not in columns:
                         connection.execute(
@@ -493,6 +497,7 @@ class GenerationStore:
             input_image_width=row["input_image_width"],
             input_image_height=row["input_image_height"],
             input_image_sha256=row["input_image_sha256"],
+            mask_image_asset_id=row["mask_image_asset_id"] if "mask_image_asset_id" in row.keys() else None,
             status=row["status"],
             progress=row["progress"],
             current_step=row["current_step"],
@@ -605,6 +610,39 @@ class GenerationStore:
             "path": str(destination),
         }
 
+    def store_input_image_data(self, data_url: str, filename: str = "inpainting-mask.png") -> dict[str, Any]:
+        match = re.fullmatch(r"data:image/png;base64,([A-Za-z0-9+/=]+)", data_url)
+        if match is None:
+            raise GenerationRequestError("The inpainting mask must be a PNG image.")
+        try:
+            raw = base64.b64decode(match.group(1), validate=True)
+            asset_id = uuid4().hex
+            destination = self.input_image_directory / f"{asset_id}.png"
+            with destination.open("xb") as output:
+                output.write(raw)
+            with Image.open(destination) as image:
+                if image.format != "PNG" or image.width > 8192 or image.height > 8192:
+                    raise GenerationRequestError("The inpainting mask is invalid or too large.")
+                image.verify()
+            # Reuse the existing integrity metadata path after validating the generated file.
+            width, height = Image.open(destination).size
+            sha256 = self._sha256_file(destination)
+            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            with self._connect() as connection:
+                connection.execute(
+                    "INSERT INTO generation_input_images (asset_id, filename, file_path, width, height, sha256, managed_sha256, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (asset_id, Path(filename).name[:128], str(destination), width, height, sha256, sha256, now),
+                )
+                connection.commit()
+        except GenerationRequestError:
+            destination.unlink(missing_ok=True)
+            raise
+        except (OSError, ValueError, sqlite3.Error) as error:
+            if "destination" in locals(): destination.unlink(missing_ok=True)
+            raise GenerationRequestError(f"Could not save the inpainting mask: {error}") from error
+        return {"asset_id": asset_id, "filename": Path(filename).name[:128], "width": width,
+                "height": height, "sha256": sha256, "path": str(destination)}
+
     def get_input_image(self, asset_id: str) -> dict[str, Any]:
         if not re.fullmatch(r"[0-9a-f]{32}", asset_id):
             raise GenerationRequestError("Invalid input image asset ID.")
@@ -694,11 +732,22 @@ class GenerationStore:
             for embedding, enabled in embedding_models
         ]
         input_image_snapshot: dict[str, Any] | None = None
-        if request.generation_mode == "img2img":
+        mask_image_snapshot: dict[str, Any] | None = None
+        if request.generation_mode in {"img2img", "inpaint"}:
             if not request.input_image_asset_id:
                 raise ValueError("Image-to-Image requires an input image asset.")
             input_image_snapshot = self.get_input_image(request.input_image_asset_id)
-        elif request.input_image_asset_id is not None:
+            if request.generation_mode == "inpaint":
+                if not request.mask_image_asset_id:
+                    raise ValueError("Inpainting requires a painted mask image.")
+                mask_image_snapshot = self.get_input_image(request.mask_image_asset_id)
+                if (mask_image_snapshot["width"], mask_image_snapshot["height"]) != (
+                    input_image_snapshot["width"], input_image_snapshot["height"]
+                ):
+                    raise ValueError("The inpainting mask dimensions must match the source image.")
+            elif request.mask_image_asset_id is not None:
+                raise ValueError("Image-to-Image jobs cannot include an inpainting mask.")
+        elif request.input_image_asset_id is not None or request.mask_image_asset_id is not None:
             raise ValueError("Text-to-Image jobs cannot include an input image asset.")
         job_id = uuid4().hex
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -713,9 +762,10 @@ class GenerationStore:
                         updated_at, architecture, memory_profile,
                         generation_mode, denoising_strength,
                         input_image_asset_id, input_image_filename,
-                        input_image_width, input_image_height, input_image_sha256
+                        input_image_width, input_image_height, input_image_sha256,
+                        mask_image_asset_id
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         job_id,
@@ -747,6 +797,7 @@ class GenerationStore:
                         input_image_snapshot["width"] if input_image_snapshot else None,
                         input_image_snapshot["height"] if input_image_snapshot else None,
                         input_image_snapshot["sha256"] if input_image_snapshot else None,
+                        mask_image_snapshot["asset_id"] if mask_image_snapshot else None,
                     ),
                 )
                 if enqueue:
@@ -948,6 +999,9 @@ class GenerationStore:
         if not image_path.is_file():
             raise GenerationNotFoundError("The generated image is no longer available.")
         return image_path
+
+    def store_generated_image_as_input(self, job_id: str, image_index: int) -> dict[str, Any]:
+        return self.store_input_image(str(self.image_path_for_index(job_id, image_index)))
 
     def publish_image(
         self,
@@ -1347,6 +1401,12 @@ class GenerationCoordinator:
     def store_input_image(self, source_path: str) -> dict[str, Any]:
         return self.store.store_input_image(source_path)
 
+    def store_input_image_data(self, data_url: str, filename: str) -> dict[str, Any]:
+        return self.store.store_input_image_data(data_url, filename)
+
+    def store_generated_image_as_input(self, job_id: str, image_index: int) -> dict[str, Any]:
+        return self.store.store_generated_image_as_input(job_id, image_index)
+
     def system_info(self) -> dict[str, Any]:
         info = self.engine.system_info()
         info.setdefault("torch_allocated_vram_bytes", None)
@@ -1649,6 +1709,16 @@ class GenerationCoordinator:
                 self._pipeline_loaded = False
                 self._runtime_status = "error"
             raise GenerationUnavailableError(str(error)) from error
+        except (ImportError, ModuleNotFoundError) as error:
+            with self._lock:
+                self._loaded_model_id = None
+                self._loaded_model_filename = None
+                self._pipeline_loaded = False
+                self._runtime_status = "error"
+            raise GenerationUnavailableError(
+                "A required inference runtime dependency is missing. Open Settings > Runtime "
+                f"to repair the managed runtime. Details: {error}"
+            ) from error
         except Exception:
             with self._lock:
                 self._loaded_model_id = None
@@ -2070,7 +2140,8 @@ class GenerationCoordinator:
                 request.scheduler,
             )
             input_image = None
-            if job_snapshot.generation_mode == "img2img":
+            input_mask = None
+            if job_snapshot.generation_mode in {"img2img", "inpaint"}:
                 if not job_snapshot.input_image_asset_id:
                     raise GenerationRequestError(
                         "The queued Image-to-Image job has no input image snapshot."
@@ -2086,6 +2157,10 @@ class GenerationCoordinator:
                     raise GenerationRequestError(
                         "The queued input image no longer matches its saved snapshot."
                     )
+                if job_snapshot.generation_mode == "inpaint":
+                    if not job_snapshot.mask_image_asset_id:
+                        raise GenerationRequestError("The queued inpainting mask is missing.")
+                    input_mask = self.store.get_input_image(job_snapshot.mask_image_asset_id)
             self.store.update(job_id, status="loading_model", error=None)
             with self._lock:
                 self._generation_status = "loading_model"
@@ -2216,6 +2291,7 @@ class GenerationCoordinator:
                             if enabled
                         ),
                         input_image=input_image,
+                        input_mask=input_mask,
                         denoising_strength=job_snapshot.denoising_strength,
                     )
                 else:
@@ -2232,10 +2308,22 @@ class GenerationCoordinator:
                             if enabled
                         ),
                         input_image=input_image,
+                        input_mask=input_mask,
                         denoising_strength=job_snapshot.denoising_strength,
                     )
                 if cancel_event.is_set():
                     raise GenerationCancelled("Generation was cancelled.")
+                if (
+                    job_snapshot.generation_mode in {"img2img", "inpaint"}
+                    and image.size != (job_snapshot.width, job_snapshot.height)
+                ):
+                    actual_size = image.size
+                    image.close()
+                    raise GenerationServiceError(
+                        "The image-to-image pipeline returned "
+                        f"{actual_size[0]}×{actual_size[1]} instead of the requested "
+                        f"{job_snapshot.width}×{job_snapshot.height}. The result was not saved."
+                    )
                 filename = (
                     f"{job_id}.png"
                     if image_index == 0
@@ -2295,6 +2383,15 @@ class GenerationCoordinator:
                 error=None,
                 duration_seconds=round(time.perf_counter() - started_at, 3),
             )
+            try:
+                self.store.delete_image(job_id)
+            except GenerationNotFoundError:
+                pass
+            except GenerationServiceError:
+                logger.exception(
+                    "Could not discard partial Gallery images for cancelled job %s",
+                    job_id,
+                )
             with self._lock:
                 if not self._pipeline_loaded:
                     self._loaded_model_id = None

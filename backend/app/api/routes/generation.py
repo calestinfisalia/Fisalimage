@@ -15,12 +15,29 @@ from app.api.schemas.generation import (
     GenerationJobResponse,
     GenerationRequest,
     InputImageRequest,
+    InputImageDataRequest,
     InputImageResponse,
     GenerationSystemResponse,
 )
 from app.generation.service import GenerationCoordinator, GenerationJob
+from app.runtime.sd15_config import sd15_configuration_download
 
 router = APIRouter()
+
+
+@router.get("/sd15-configuration")
+def sd15_configuration_status() -> dict[str, object]:
+    return sd15_configuration_download.snapshot()
+
+
+@router.post("/sd15-configuration/download", status_code=202)
+def download_sd15_configuration() -> dict[str, object]:
+    return sd15_configuration_download.start()
+
+
+@router.get("/sd15-configuration/log")
+def sd15_configuration_log() -> dict[str, str]:
+    return sd15_configuration_download.log_snapshot()
 
 
 def _job_response(job: GenerationJob) -> GenerationJobResponse:
@@ -80,6 +97,27 @@ def register_input_image(
 ) -> InputImageResponse:
     return InputImageResponse.model_validate(
         coordinator.store_input_image(request.source_path)
+    )
+
+
+@router.post("/input-image/data", response_model=InputImageResponse)
+def register_input_image_data(
+    request: InputImageDataRequest,
+    coordinator: GenerationCoordinator = Depends(get_generation_coordinator),
+) -> InputImageResponse:
+    return InputImageResponse.model_validate(
+        coordinator.store_input_image_data(request.data_url, request.filename)
+    )
+
+
+@router.post("/jobs/{job_id}/images/{image_index}/input", response_model=InputImageResponse)
+def register_generated_image_as_input(
+    job_id: str,
+    image_index: int,
+    coordinator: GenerationCoordinator = Depends(get_generation_coordinator),
+) -> InputImageResponse:
+    return InputImageResponse.model_validate(
+        coordinator.store_generated_image_as_input(job_id, image_index)
     )
 
 
