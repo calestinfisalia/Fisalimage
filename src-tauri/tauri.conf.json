@@ -12,12 +12,25 @@
   "app": {
     "windows": [
       {
+        "label": "main",
         "title": "Fisalimage",
         "decorations": false,
         "width": 1440,
         "height": 960,
         "minWidth": 980,
-        "minHeight": 680
+        "minHeight": 680,
+        "visible": false
+      },
+      {
+        "label": "splash",
+        "title": "Starting Fisalimage",
+        "url": "index.html",
+        "decorations": false,
+        "resizable": false,
+        "center": true,
+        "width": 480,
+        "height": 300,
+        "visible": true
       }
     ],
     "security": {

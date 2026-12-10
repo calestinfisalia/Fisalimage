@@ -16,7 +16,7 @@ def get_model_manager() -> ModelManager:
 def get_generation_coordinator() -> GenerationCoordinator:
     return GenerationCoordinator.from_environment(
         get_model_manager(),
-        ArchitectureInferenceEngine(),
+        ArchitectureInferenceEngine(get_model_manager()),
     )
 
 

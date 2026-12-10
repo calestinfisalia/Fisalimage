@@ -1,0 +1,135 @@
+body.startup-splash-mode {
+  min-width: 0;
+  min-height: 100vh;
+  overflow: hidden;
+  background: #0b0b11;
+}
+
+.startup-splash {
+  display: flex;
+  width: 100%;
+  min-height: 100vh;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  padding: 26px 30px 22px;
+  border: 1px solid #332d4b;
+  background:
+    radial-gradient(ellipse at 80% 0%, rgb(112 91 190 / 19%), transparent 58%),
+    linear-gradient(145deg, #14131d, #0c0c12 76%);
+  color: #eeeaf9;
+  user-select: none;
+}
+
+.startup-splash-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.startup-splash-brand img {
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+}
+
+.startup-splash-brand > div {
+  display: grid;
+  gap: 3px;
+}
+
+.startup-splash-brand strong {
+  font-size: 15px;
+  letter-spacing: -0.3px;
+}
+
+.startup-splash-brand span {
+  color: #878196;
+  font-size: 7px;
+  font-weight: 700;
+  letter-spacing: 1.5px;
+}
+
+.startup-splash-content {
+  display: flex;
+  align-items: center;
+  gap: 17px;
+  padding: 8px 7px 14px;
+}
+
+.startup-splash-orbit {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid rgb(157 129 255 / 45%);
+  border-radius: 50%;
+  box-shadow: 0 0 24px rgb(126 95 245 / 18%);
+  animation: startup-orbit 1.9s ease-in-out infinite;
+}
+
+.startup-splash-orbit i {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #c4a8ff, #659aff);
+  box-shadow: 0 0 15px rgb(160 127 255 / 80%);
+}
+
+.startup-splash-content > div > strong {
+  color: #f0ebff;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.startup-splash-content p {
+  margin: 6px 0 0;
+  color: #9994a8;
+  font-size: 10px;
+}
+
+.startup-splash-progress {
+  height: 3px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: #252231;
+}
+
+.startup-splash-progress span {
+  display: block;
+  width: 36%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #9270f5, #659aff);
+  animation: startup-progress 1.6s ease-in-out infinite;
+}
+
+.startup-splash-footer {
+  display: flex;
+  min-height: 19px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: #777286;
+  font-size: 8px;
+}
+
+.startup-splash-footer button {
+  padding: 5px 9px;
+  border: 1px solid #46405b;
+  border-radius: 6px;
+  background: #1c1a27;
+  color: #d8ceff;
+  cursor: pointer;
+  font-size: 9px;
+}
+
+@keyframes startup-progress {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(300%); }
+}
+
+@keyframes startup-orbit {
+  50% { box-shadow: 0 0 32px rgb(126 95 245 / 34%); transform: scale(1.04); }
+}

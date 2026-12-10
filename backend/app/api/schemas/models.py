@@ -37,6 +37,7 @@ class ModelSummary(BaseModel):
     provider_model_id: str | None = None
     sha256: str
     trigger_tokens: tuple[str, ...] = ()
+    preview_images: tuple[str, ...] = ()
 
 
 class ModelRuntimeResponse(BaseModel):

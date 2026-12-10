@@ -17,6 +17,7 @@ import type {
 } from "./generationTypes";
 import type { ModelSummary, ModelType } from "../models/modelTypes";
 import { notify } from "../../notifications";
+import { useGenerationSettingsStore } from "../../stores/generationSettingsStore";
 import "./GeneratePage.css";
 
 export interface GenerationSystem {
@@ -351,6 +352,10 @@ function LiveGenerationPreview({
   const [displayedSource, setDisplayedSource] = useState("");
 
   useEffect(() => {
+    if (!src) {
+      setDisplayedSource("");
+      return;
+    }
     let current = true;
     const pendingImage = new window.Image();
     pendingImage.onload = () => {
@@ -371,7 +376,7 @@ function LiveGenerationPreview({
         width: "100%",
       }}
     >
-      {displayedSource === src ? (
+      {src && displayedSource === src ? (
         onOpen ? (
           <button
             aria-label="Open completed generated image"
@@ -410,6 +415,7 @@ function BatchGenerationProgress({
   onCancel: () => void;
   onOpenImage: (imageIndex: number) => void;
 }) {
+  const livePreviewEnabled = useGenerationSettingsStore((state) => state.livePreviewEnabled);
   const batchSize = Math.max(1, job.batch_size);
   const stepsPerImage = Math.max(1, job.steps);
   const totalStepsDone = Math.min(
@@ -474,14 +480,16 @@ function BatchGenerationProgress({
           const completedImageUrl = job.image_urls[imageIndex]
             ? `${baseUrl}${job.image_urls[imageIndex]}`
             : null;
-          const src = completedImageUrl ?? `${baseUrl}/api/v1/generation/jobs/${job.id}/preview?image_index=${imageIndex}&revision=${revision}`;
+          const src = completedImageUrl ?? (livePreviewEnabled
+            ? `${baseUrl}/api/v1/generation/jobs/${job.id}/preview?image_index=${imageIndex}&revision=${revision}`
+            : "");
           const blur = imageState === "complete"
             ? 0
             : Math.max(0, (1 - imageStep / stepsPerImage) * 6);
           const label = imageState === "complete"
             ? completedImageUrl ? "Image complete" : "Saving image..."
             : imageState === "building"
-              ? "Building preview..."
+              ? (livePreviewEnabled ? "Building preview..." : "Live preview is off")
               : "Waiting to start";
 
           return (
@@ -546,6 +554,22 @@ export function GeneratePage({
   promptDraft,
   onPromptDraftApplied,
 }: GeneratePageProps) {
+  const setLivePreviewEnabled = useGenerationSettingsStore((state) => state.setLivePreviewEnabled);
+  useEffect(() => {
+    if (!backendReady || !baseUrl) return;
+    let active = true;
+    void fetch(`${baseUrl}/api/v1/generation/settings/live-preview`)
+      .then((response) => jsonResponse(response))
+      .then((value: unknown) => {
+        if (active && typeof value === "object" && value !== null &&
+          typeof (value as Record<string, unknown>).live_preview_enabled === "boolean") {
+          setLivePreviewEnabled((value as { live_preview_enabled: boolean }).live_preview_enabled);
+        }
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [backendReady, baseUrl, setLivePreviewEnabled]);
+
   const [savedPreferences] = useState(readGenerationPreferences);
   const [models, setModels] = useState<ModelSummary[]>([]);
   const [loras, setLoras] = useState<ModelSummary[]>([]);

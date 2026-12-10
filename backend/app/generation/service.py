@@ -2268,7 +2268,8 @@ class GenerationCoordinator:
                             request.steps,
                         )
 
-                report_progress.on_preview = report_preview
+                if self.model_manager.get_generation_preview_enabled():
+                    report_progress.on_preview = report_preview
 
                 generated_loras = tuple(
                         (lora_model, selection.weight)
@@ -2462,6 +2463,9 @@ class GenerationCoordinator:
                 if not self.store.is_queue_entry(job_id):
                     self.store.update(job_id, status="cancelled", error=None)
         self._executor.shutdown(wait=True, cancel_futures=True)
+        shutdown_engine = getattr(self.engine, "shutdown", None)
+        if callable(shutdown_engine):
+            shutdown_engine()
         with self._lock:
             self._cancel_events.clear()
             self._futures.clear()

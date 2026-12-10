@@ -6,6 +6,7 @@ import shutil
 import sqlite3
 import struct
 import threading
+from dataclasses import replace
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -100,6 +101,7 @@ class ModelRecord:
     provider_model_id: str | None = None
     sha256: str = ""
     trigger_tokens: tuple[str, ...] = ()
+    preview_images: tuple[str, ...] = ()
 
 
 class ModelManager:
@@ -202,6 +204,12 @@ class ModelManager:
                         """
                         INSERT OR IGNORE INTO app_settings (key, value)
                         VALUES ('model_storage_configured', 'false')
+                        """
+                    )
+                    connection.execute(
+                        """
+                        INSERT OR IGNORE INTO app_settings (key, value)
+                        VALUES ('inference_engine', 'diffusers')
                         """
                     )
                     connection.commit()
@@ -312,6 +320,57 @@ class ModelManager:
             )
             == "true",
         }
+
+    def get_inference_engine(self) -> str:
+        try:
+            with self._connect() as connection:
+                row = connection.execute(
+                    "SELECT value FROM app_settings WHERE key = 'inference_engine'"
+                ).fetchone()
+        except sqlite3.Error as error:
+            raise ModelStorageError(f"Could not read inference engine setting: {error}") from error
+        return row["value"] if row is not None else "diffusers"
+
+    def get_generation_preview_enabled(self) -> bool:
+        try:
+            with self._connect() as connection:
+                row = connection.execute(
+                    "SELECT value FROM app_settings WHERE key = 'generation_preview_enabled'"
+                ).fetchone()
+        except sqlite3.Error as error:
+            raise ModelStorageError(f"Could not read generation preview setting: {error}") from error
+        return row is None or row["value"] == "true"
+
+    def set_generation_preview_enabled(self, enabled: bool) -> bool:
+        try:
+            with self._connect() as connection:
+                connection.execute(
+                    """INSERT INTO app_settings (key, value)
+                       VALUES ('generation_preview_enabled', ?)
+                       ON CONFLICT(key) DO UPDATE SET value = excluded.value""",
+                    ("true" if enabled else "false",),
+                )
+                connection.commit()
+        except sqlite3.Error as error:
+            raise ModelStorageError(f"Could not save generation preview setting: {error}") from error
+        return enabled
+
+    def set_inference_engine(self, engine: str) -> str:
+        if engine not in {"diffusers", "comfyui"}:
+            raise ModelValidationError("Select Diffusers or ComfyUI as the inference engine.")
+        try:
+            with self._connect() as connection:
+                connection.execute(
+                    """
+                    INSERT INTO app_settings (key, value) VALUES ('inference_engine', ?)
+                    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                    """,
+                    (engine,),
+                )
+                connection.commit()
+        except sqlite3.Error as error:
+            raise ModelStorageError(f"Could not save inference engine setting: {error}") from error
+        return engine
 
     def update_storage_settings(
         self,
@@ -903,6 +962,9 @@ class ModelManager:
         except (json.JSONDecodeError, TypeError):
             metadata = {}
         trigger_tokens = ModelManager._trigger_tokens_from_metadata(metadata)
+        preview_images = metadata.get("_fisalimage_preview_images", [])
+        if not isinstance(preview_images, list):
+            preview_images = []
         return ModelRecord(
             id=row["id"],
             filename=row["filename"],
@@ -922,6 +984,10 @@ class ModelManager:
             provider_model_id=row["provider_model_id"],
             sha256=row["sha256"],
             trigger_tokens=trigger_tokens,
+            preview_images=tuple(
+                image for image in preview_images
+                if isinstance(image, str) and image.startswith("https://")
+            ),
         )
 
     def list_models(
@@ -967,7 +1033,75 @@ class ModelManager:
         except sqlite3.Error as error:
             raise ModelStorageError(f"Could not read the model library: {error}") from error
 
-        return [self._record_from_row(row) for row in rows]
+        records = [self._record_from_row(row) for row in rows]
+        # Older releases kept Hub preview metadata in the download history but
+        # did not copy it into the model-library record. Recover it locally;
+        # this never touches or downloads the checkpoint itself.
+        return [self._restore_download_preview_metadata(record) for record in records]
+
+    def _restore_download_preview_metadata(self, model: ModelRecord) -> ModelRecord:
+        if model.preview_images:
+            return model
+        history_path = self.app_data_dir / "database" / "model-hub.sqlite3"
+        if not history_path.is_file():
+            return model
+        try:
+            with sqlite3.connect(history_path, timeout=2) as connection:
+                row = connection.execute(
+                    """SELECT provider_metadata_json FROM model_downloads
+                       WHERE installed_model_id = ? AND status = 'completed'
+                       ORDER BY updated_at DESC LIMIT 1""",
+                    (model.id,),
+                ).fetchone()
+            if row is None:
+                return model
+            metadata = json.loads(row[0])
+            images = metadata.get("preview_images", []) if isinstance(metadata, dict) else []
+            previews = tuple(
+                value[:2048] for value in images[:4]
+                if isinstance(value, str) and value.startswith("https://")
+            ) if isinstance(images, list) else ()
+            if not previews:
+                return model
+            with self._connect() as connection:
+                row = connection.execute(
+                    "SELECT metadata_json FROM models WHERE id = ?", (model.id,)
+                ).fetchone()
+                current = json.loads(row[0]) if row else {}
+                current["_fisalimage_preview_images"] = list(previews)
+                connection.execute(
+                    "UPDATE models SET metadata_json = ? WHERE id = ?",
+                    (json.dumps(current, sort_keys=True), model.id),
+                )
+            return replace(model, preview_images=previews)
+        except (OSError, sqlite3.Error, json.JSONDecodeError, TypeError, ValueError):
+            logger.debug("Could not restore preview metadata for model %s", model.id, exc_info=True)
+            return model
+
+    def store_preview_metadata(self, model_id: int, previews: tuple[str, ...]) -> None:
+        safe_previews = [
+            value[:2048] for value in previews[:4]
+            if isinstance(value, str) and value.startswith("https://")
+        ]
+        if not safe_previews:
+            return
+        try:
+            with self._connect() as connection:
+                row = connection.execute(
+                    "SELECT metadata_json FROM models WHERE id = ?", (model_id,)
+                ).fetchone()
+                if row is None:
+                    raise ModelNotFoundError("This model is no longer in the library.")
+                metadata = json.loads(row[0])
+                if not isinstance(metadata, dict):
+                    metadata = {}
+                metadata["_fisalimage_preview_images"] = safe_previews
+                connection.execute(
+                    "UPDATE models SET metadata_json = ? WHERE id = ?",
+                    (json.dumps(metadata, sort_keys=True), model_id),
+                )
+        except sqlite3.Error as error:
+            raise ModelStorageError(f"Could not save model preview metadata: {error}") from error
 
     def get_model(self, model_id: int) -> ModelRecord:
         try:
@@ -1247,6 +1381,14 @@ class ModelManager:
                     managed_file_path = import_directory / managed_filename
                     temporary_path.rename(managed_file_path)
                     imported_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                    stored_metadata = dict(inspection.metadata)
+                    provider_previews = provider_metadata.get("preview_images")
+                    if isinstance(provider_previews, list):
+                        stored_metadata["_fisalimage_preview_images"] = [
+                            image[:2048]
+                            for image in provider_previews[:4]
+                            if isinstance(image, str) and image.startswith("https://")
+                        ]
                     cursor = connection.execute(
                         """
                         INSERT INTO models (
@@ -1266,7 +1408,7 @@ class ModelManager:
                             architecture,
                             inspection.model_type,
                             imported_at,
-                            json.dumps(inspection.metadata, sort_keys=True),
+                            json.dumps(stored_metadata, sort_keys=True),
                             architecture_source,
                             provider_metadata.get("provider"),
                             provider_metadata.get("creator"),
@@ -1308,6 +1450,11 @@ class ModelManager:
                 trigger_tokens=ModelManager._trigger_tokens_from_metadata(
                     inspection.metadata
                 ),
+                preview_images=tuple(
+                    image[:2048]
+                    for image in provider_metadata.get("preview_images", [])[:4]
+                    if isinstance(image, str) and image.startswith("https://")
+                ) if isinstance(provider_metadata.get("preview_images", []), list) else (),
             )
         except OSError as error:
             raise ModelStorageError(f"Could not store the model file: {error}") from error

@@ -408,6 +408,15 @@ class DownloadManager:
             ),
             "license": detail.get("license"),
             "architecture": detail.get("architecture"),
+            "preview_images": next(
+                (
+                    version.get("preview_images", [])
+                    for version in detail.get("versions", [])
+                    if str(version.get("id")) == version_id
+                    and isinstance(version.get("preview_images", []), list)
+                ),
+                detail.get("preview_images", []),
+            ),
         }
         source_url = download_url(provider, model_id, version_id, file_id)
         self._validate_source_url(source_url, provider)

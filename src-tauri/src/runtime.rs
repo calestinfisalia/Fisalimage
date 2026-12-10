@@ -11,6 +11,7 @@ use std::{
 use std::os::windows::process::CommandExt;
 
 pub mod provision;
+pub mod comfyui;
 
 const DIAGNOSTICS_SCRIPT: &str = include_str!("../../backend/app/runtime/diagnostics.py");
 const RUNTIME_LOCK_JSON: &str = include_str!("../../backend/runtime-lock.json");

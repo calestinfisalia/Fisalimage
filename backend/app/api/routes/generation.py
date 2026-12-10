@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import FileResponse
 
-from app.api.dependencies import get_generation_coordinator
+from app.api.dependencies import get_generation_coordinator, get_model_manager
 from app.api.schemas.generation import (
     GenerationQueueEntryResponse,
     GenerationQueueOrderRequest,
@@ -18,11 +18,34 @@ from app.api.schemas.generation import (
     InputImageDataRequest,
     InputImageResponse,
     GenerationSystemResponse,
+    GenerationPreviewSettings,
 )
 from app.generation.service import GenerationCoordinator, GenerationJob
+from app.models.manager import ModelManager
 from app.runtime.sd15_config import sd15_configuration_download
 
 router = APIRouter()
+
+
+@router.get("/settings/live-preview", response_model=GenerationPreviewSettings)
+def get_live_preview_setting(
+    manager: ModelManager = Depends(get_model_manager),
+) -> GenerationPreviewSettings:
+    return GenerationPreviewSettings(
+        live_preview_enabled=manager.get_generation_preview_enabled()
+    )
+
+
+@router.patch("/settings/live-preview", response_model=GenerationPreviewSettings)
+def update_live_preview_setting(
+    request: GenerationPreviewSettings,
+    manager: ModelManager = Depends(get_model_manager),
+) -> GenerationPreviewSettings:
+    return GenerationPreviewSettings(
+        live_preview_enabled=manager.set_generation_preview_enabled(
+            request.live_preview_enabled
+        )
+    )
 
 
 @router.get("/sd15-configuration")
@@ -170,7 +193,7 @@ def get_generation(
 @router.get("/jobs/{job_id}/preview")
 def generation_preview(
     job_id: str,
-    image_index: Annotated[int, Query(ge=0, le=3)],
+    image_index: Annotated[int, Query(ge=0, le=9)],
     coordinator: GenerationCoordinator = Depends(get_generation_coordinator),
 ) -> FileResponse:
     preview_path = coordinator.store.latest_preview_path(job_id, image_index)

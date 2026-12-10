@@ -52,6 +52,68 @@
   font-size: 9px;
 }
 
+.settings-preview-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding-top: 14px;
+  border-top: 1px solid #2a282f;
+}
+
+.settings-preview-control > div {
+  display: grid;
+  gap: 5px;
+}
+
+.settings-preview-control strong {
+  color: #ded9ef;
+  font-size: 11px;
+}
+
+.settings-preview-control > div > span {
+  color: #9290a0;
+  font-size: 9px;
+}
+
+.settings-preview-switch {
+  display: inline-flex;
+  min-width: 92px;
+  height: 34px;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid #353244;
+  border-radius: 18px;
+  background: #191820;
+  color: #aaa5b7;
+  cursor: pointer;
+  font-size: 9px;
+  font-weight: 650;
+}
+
+.settings-preview-switch > span {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: #757180;
+  transition: background 150ms ease, box-shadow 150ms ease;
+}
+
+.settings-preview-switch.enabled {
+  border-color: #65508f;
+  background: #201a30;
+  color: #d7ccff;
+}
+
+.settings-preview-switch.enabled > span {
+  background: linear-gradient(145deg, #c2a7ff, #788fff);
+  box-shadow: 0 0 10px rgb(158 125 255 / 55%);
+}
+
+.settings-preview-switch:disabled { cursor: wait; opacity: .65; }
+
 .settings-explanation,
 .provider-settings p {
   max-width: 760px;
@@ -356,6 +418,57 @@
 .storage-setting-icon { border-color: #443a67; background: #211d31; color: #b8a8ff; }
 .settings-progress-track > span { background: linear-gradient(90deg, #8d70f4, #5f9cff); }
 
+.engine-preference {
+  padding-top: 12px;
+  border-top: 1px solid #2a282f;
+}
+
+.engine-preference .settings-panel-heading {
+  padding-bottom: 4px;
+}
+
+.engine-preference .settings-panel-heading h3 {
+  margin: 5px 0 0;
+  color: #e2deec;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.engine-preference-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.engine-preference-options button {
+  display: grid;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid #35313f;
+  border-radius: 8px;
+  background: #17151c;
+  color: #ded9ea;
+  text-align: left;
+  cursor: pointer;
+}
+
+.engine-preference-options button.selected {
+  border-color: #806ce0;
+  background: #211c30;
+}
+
+.engine-preference-options button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.engine-preference-options strong { font-size: 10px; }
+.engine-preference-options span { color: #9691a2; font-size: 9px; line-height: 1.5; }
+
 @media (max-width: 760px) {
   .settings-section-nav { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 700px) {
+  .engine-preference-options { grid-template-columns: 1fr; }
 }

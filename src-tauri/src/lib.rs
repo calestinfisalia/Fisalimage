@@ -86,6 +86,27 @@ fn runtime_data_directory() -> Result<String, String> {
     runtime::provision::data_directory()
 }
 
+#[tauri::command]
+fn comfyui_install_status(
+    state: tauri::State<'_, runtime::comfyui::ComfyUiInstallState>,
+) -> runtime::comfyui::ComfyUiInstallStatus {
+    runtime::comfyui::snapshot(state.inner())
+}
+
+#[tauri::command]
+fn comfyui_install_start(
+    state: tauri::State<'_, runtime::comfyui::ComfyUiInstallState>,
+) -> runtime::comfyui::ComfyUiInstallStatus {
+    runtime::comfyui::start(state.inner())
+}
+
+#[tauri::command]
+fn comfyui_install_cancel(
+    state: tauri::State<'_, runtime::comfyui::ComfyUiInstallState>,
+) -> runtime::comfyui::ComfyUiInstallStatus {
+    runtime::comfyui::cancel(state.inner())
+}
+
 fn hide_child_console(command: &mut Command) {
     #[cfg(windows)]
     command.creation_flags(0x0800_0000);
@@ -208,6 +229,21 @@ fn backend_retry_startup(
             Err(error)
         }
     }
+}
+
+#[tauri::command]
+fn open_main_after_startup(app: tauri::AppHandle) -> Result<(), String> {
+    let main = app
+        .get_webview_window("main")
+        .ok_or_else(|| "The main application window is unavailable.".to_string())?;
+    main.show()
+        .map_err(|error| format!("Could not show the application window: {error}"))?;
+    main.set_focus()
+        .map_err(|error| format!("Could not focus the application window: {error}"))?;
+    if let Some(splash) = app.get_webview_window("splash") {
+        let _ = splash.close();
+    }
+    Ok(())
 }
 
 fn app_data_directory(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -620,6 +656,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(BackendState::default())
         .manage(runtime::provision::ProvisioningState::default())
+        .manage(runtime::comfyui::ComfyUiInstallState::default())
         .setup(|app| {
             runtime::provision::recover(
                 app.state::<runtime::provision::ProvisioningState>().inner(),
@@ -652,12 +689,16 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             backend_connection,
             backend_retry_startup,
+            open_main_after_startup,
             runtime_diagnostics,
             runtime_provision_status,
             runtime_provision_start,
             runtime_provision_cancel,
             runtime_provision_log,
             runtime_data_directory,
+            comfyui_install_status,
+            comfyui_install_start,
+            comfyui_install_cancel,
             open_gallery_directory,
             open_gallery_image
         ])

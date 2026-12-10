@@ -16,6 +16,7 @@ import { DownloadsPage } from "./features/downloads/DownloadsPage";
 import { useBackendStore } from "./stores/backendStore";
 import { NotificationViewport } from "./notifications";
 import "./App.css";
+import "./StartupSplash.css";
 
 interface BackendConnection {
   baseUrl: string;
@@ -210,7 +211,93 @@ function NavigationIcon({ name }: { name: string }) {
   );
 }
 
-function App() {
+function StartupSplash() {
+  const [message, setMessage] = useState("Starting the local backend");
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    document.body.classList.add("startup-splash-mode");
+    const elapsedTimer = window.setInterval(() => setElapsed((value) => value + 1), 1000);
+    let active = true;
+    let checking = false;
+    let revealed = false;
+    const revealMain = async () => {
+      if (revealed) return;
+      revealed = true;
+      try {
+        await invoke("open_main_after_startup");
+      } catch {
+        revealed = false;
+      }
+    };
+    const checkBackend = async () => {
+      if (!active || checking || revealed) return;
+      checking = true;
+      try {
+        const connection = await invoke<BackendConnection>("backend_connection");
+        if (!active) return;
+        if (connection.status === "error") {
+          setMessage("Opening the app to show backend diagnostics");
+          await revealMain();
+          return;
+        }
+        if (!connection.baseUrl) {
+          setMessage("Starting the local backend");
+          return;
+        }
+        setMessage("Checking the local API connection");
+        const response = await fetch(`${connection.baseUrl}/api/v1/health`, {
+          signal: AbortSignal.timeout(1400),
+        });
+        if (!response.ok) throw new Error("The local API is still starting.");
+        const body: unknown = await response.json();
+        if (!isHealthResponse(body)) throw new Error("The local API is still starting.");
+        if (!active) return;
+        setMessage("Backend ready");
+        window.setTimeout(() => void revealMain(), 450);
+      } catch {
+        if (active) setMessage("Preparing local services");
+      } finally {
+        checking = false;
+      }
+    };
+    void checkBackend();
+    const checkTimer = window.setInterval(() => void checkBackend(), 900);
+    return () => {
+      active = false;
+      window.clearInterval(checkTimer);
+      window.clearInterval(elapsedTimer);
+      document.body.classList.remove("startup-splash-mode");
+    };
+  }, []);
+
+  return (
+    <main className="startup-splash" data-tauri-drag-region>
+      <div className="startup-splash-brand">
+        <img src={appIcon} alt="" />
+        <div><strong>Fisalimage</strong><span>AI IMAGE GENERATOR</span></div>
+      </div>
+      <div className="startup-splash-content">
+        <span className="startup-splash-orbit" aria-hidden="true"><i /></span>
+        <div>
+          <strong>{message}</strong>
+          <p>Getting your local workspace ready…</p>
+        </div>
+      </div>
+      <div className="startup-splash-progress" aria-hidden="true"><span /></div>
+      <div className="startup-splash-footer">
+        <span>Local models and settings stay on this device</span>
+        {elapsed >= 12 && (
+          <button onClick={() => void invoke("open_main_after_startup")} type="button">
+            Open app
+          </button>
+        )}
+      </div>
+    </main>
+  );
+}
+
+function StudioApp() {
   const phase = useBackendStore((state) => state.phase);
   const baseUrl = useBackendStore((state) => state.baseUrl);
   const setConnection = useBackendStore((state) => state.setConnection);
@@ -936,6 +1023,10 @@ function App() {
       )}
     </div>
   );
+}
+
+function App() {
+  return getCurrentWindow().label === "splash" ? <StartupSplash /> : <StudioApp />;
 }
 
 export default App;

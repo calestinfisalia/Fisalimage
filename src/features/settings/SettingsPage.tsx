@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { notify } from "../../notifications";
+import { useGenerationSettingsStore } from "../../stores/generationSettingsStore";
 import "./SettingsPage.css";
 
 interface StorageSettings {
@@ -108,6 +109,26 @@ interface RuntimeProvisionStatus {
   errorCode: string | null;
 }
 
+interface ComfyUiInstallStatus {
+  status: string;
+  phase: string;
+  message: string;
+  version: string;
+  installedPath: string | null;
+  downloadedBytes: number;
+  totalBytes: number;
+  availableDiskBytes: number | null;
+  estimatedDiskBytes: number;
+  cancelRequested: boolean;
+}
+
+interface EnginePreference {
+  engine: "diffusers" | "comfyui";
+  available_engines: string[];
+  comfyui_installed: boolean;
+  comfyui_version: string;
+}
+
 interface TemporaryFile {
   id: string;
   name: string;
@@ -183,6 +204,33 @@ function isRuntimeProvisionStatus(value: unknown): value is RuntimeProvisionStat
     typeof value.estimatedDiskBytes === "number" &&
     typeof value.cancelRequested === "boolean" &&
     isOptionalString(value.errorCode)
+  );
+}
+
+function isComfyUiInstallStatus(value: unknown): value is ComfyUiInstallStatus {
+  return (
+    isRecord(value) &&
+    typeof value.status === "string" &&
+    typeof value.phase === "string" &&
+    typeof value.message === "string" &&
+    typeof value.version === "string" &&
+    (typeof value.installedPath === "string" || value.installedPath === null) &&
+    typeof value.downloadedBytes === "number" &&
+    typeof value.totalBytes === "number" &&
+    (typeof value.availableDiskBytes === "number" || value.availableDiskBytes === null) &&
+    typeof value.estimatedDiskBytes === "number" &&
+    typeof value.cancelRequested === "boolean"
+  );
+}
+
+function isEnginePreference(value: unknown): value is EnginePreference {
+  return (
+    isRecord(value) &&
+    ["diffusers", "comfyui"].includes(String(value.engine)) &&
+    Array.isArray(value.available_engines) &&
+    value.available_engines.every((engine) => typeof engine === "string") &&
+    typeof value.comfyui_installed === "boolean" &&
+    typeof value.comfyui_version === "string"
   );
 }
 
@@ -319,6 +367,9 @@ export function SettingsPage({
   backendReady: boolean;
   onOpenSD15ConfigSetup: () => void;
 }) {
+  const livePreviewEnabled = useGenerationSettingsStore((state) => state.livePreviewEnabled);
+  const setLivePreviewEnabled = useGenerationSettingsStore((state) => state.setLivePreviewEnabled);
+  const [livePreviewSaving, setLivePreviewSaving] = useState(false);
   const [settings, setSettings] = useState<StorageSettings | null>(null);
   const [preview, setPreview] = useState<MigrationPreview | null>(null);
   const [migration, setMigration] = useState<MigrationJob | null>(null);
@@ -335,6 +386,11 @@ export function SettingsPage({
     useState<RuntimeProvisionStatus | null>(null);
   const [runtimeProvisionError, setRuntimeProvisionError] =
     useState<string | null>(null);
+  const [comfyUiInstall, setComfyUiInstall] =
+    useState<ComfyUiInstallStatus | null>(null);
+  const [comfyUiInstallError, setComfyUiInstallError] = useState<string | null>(null);
+  const [enginePreference, setEnginePreference] = useState<EnginePreference | null>(null);
+  const [enginePreferenceSaving, setEnginePreferenceSaving] = useState(false);
   const [civitaiStatus, setCivitaiStatus] =
     useState<CivitaiCredentialStatus | null>(null);
   const [civitaiConnection, setCivitaiConnection] =
@@ -358,6 +414,9 @@ export function SettingsPage({
     if (runtimeProvisionError) notify(runtimeProvisionError, "error");
   }, [runtimeProvisionError]);
   useEffect(() => {
+    if (comfyUiInstallError) notify(comfyUiInstallError, "error");
+  }, [comfyUiInstallError]);
+  useEffect(() => {
     if (civitaiError) notify(civitaiError, "error");
   }, [civitaiError]);
   useEffect(() => {
@@ -380,6 +439,62 @@ export function SettingsPage({
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!backendReady || !baseUrl) return;
+    let active = true;
+    void fetch(`${baseUrl}/api/v1/engines/preference`)
+      .then((response) => readResponse(response))
+      .then((value) => {
+        if (!isEnginePreference(value)) {
+          throw new Error("The backend returned invalid inference engine settings.");
+        }
+        if (active) setEnginePreference(value);
+      })
+      .catch((engineError: unknown) => {
+        if (active) setComfyUiInstallError(errorText(engineError));
+      });
+    return () => { active = false; };
+  }, [backendReady, baseUrl, comfyUiInstall?.status]);
+
+  useEffect(() => {
+    if (!backendReady || !baseUrl) return;
+    let active = true;
+    void fetch(`${baseUrl}/api/v1/generation/settings/live-preview`)
+      .then((response) => readResponse(response))
+      .then((value) => {
+        if (!isRecord(value) || typeof value.live_preview_enabled !== "boolean") {
+          throw new Error("The backend returned invalid generation preview settings.");
+        }
+        if (active) setLivePreviewEnabled(value.live_preview_enabled);
+      })
+      .catch((settingError: unknown) => {
+        if (active) setError(errorText(settingError));
+      });
+    return () => { active = false; };
+  }, [backendReady, baseUrl, setLivePreviewEnabled]);
+
+  const updateLivePreviewSetting = async (enabled: boolean) => {
+    setLivePreviewSaving(true);
+    setError(null);
+    try {
+      const response = await fetch(`${baseUrl}/api/v1/generation/settings/live-preview`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ live_preview_enabled: enabled }),
+      });
+      const value: unknown = await readResponse(response);
+      if (!isRecord(value) || typeof value.live_preview_enabled !== "boolean") {
+        throw new Error("The backend returned invalid generation preview settings.");
+      }
+      setLivePreviewEnabled(value.live_preview_enabled);
+      setNotice(value.live_preview_enabled ? "Live generation previews enabled." : "Live generation previews disabled.");
+    } catch (settingError) {
+      setError(errorText(settingError));
+    } finally {
+      setLivePreviewSaving(false);
+    }
+  };
 
   useEffect(() => {
     if (!backendReady || !baseUrl) return;
@@ -432,6 +547,76 @@ export function SettingsPage({
     }, 500);
     return () => window.clearInterval(timer);
   }, [runtimeProvision?.status]);
+
+  useEffect(() => {
+    let active = true;
+    void invoke<unknown>("comfyui_install_status")
+      .then((value) => {
+        if (!isComfyUiInstallStatus(value)) throw new Error("The desktop host returned invalid ComfyUI status.");
+        if (active) setComfyUiInstall(value);
+      })
+      .catch((statusError: unknown) => {
+        if (active) setComfyUiInstallError(errorText(statusError));
+      });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!comfyUiInstall || !["running", "cancelling"].includes(comfyUiInstall.status)) return;
+    const timer = window.setInterval(() => {
+      void invoke<unknown>("comfyui_install_status")
+        .then((value) => {
+          if (isComfyUiInstallStatus(value)) setComfyUiInstall(value);
+        })
+        .catch((statusError: unknown) => setComfyUiInstallError(errorText(statusError)));
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [comfyUiInstall?.status]);
+
+  const startComfyUiInstall = async () => {
+    setComfyUiInstallError(null);
+    try {
+      const value = await invoke<unknown>("comfyui_install_start");
+      if (!isComfyUiInstallStatus(value)) throw new Error("The desktop host returned invalid ComfyUI status.");
+      setComfyUiInstall(value);
+    } catch (startError) {
+      setComfyUiInstallError(errorText(startError));
+    }
+  };
+
+  const cancelComfyUiInstall = async () => {
+    setComfyUiInstallError(null);
+    try {
+      const value = await invoke<unknown>("comfyui_install_cancel");
+      if (!isComfyUiInstallStatus(value)) throw new Error("The desktop host returned invalid ComfyUI status.");
+      setComfyUiInstall(value);
+    } catch (cancelError) {
+      setComfyUiInstallError(errorText(cancelError));
+    }
+  };
+
+  const updateEnginePreference = async (engine: EnginePreference["engine"]) => {
+    if (!enginePreference || enginePreferenceSaving || !backendReady) return;
+    setEnginePreferenceSaving(true);
+    setComfyUiInstallError(null);
+    try {
+      const response = await fetch(`${baseUrl}/api/v1/engines/preference`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ engine }),
+      });
+      const value = await readResponse(response);
+      if (!isEnginePreference(value)) {
+        throw new Error("The backend returned invalid inference engine settings.");
+      }
+      setEnginePreference(value);
+      setNotice("Inference engine preference saved.");
+    } catch (engineError) {
+      setComfyUiInstallError(errorText(engineError));
+    } finally {
+      setEnginePreferenceSaving(false);
+    }
+  };
 
   const startRuntimeProvision = async () => {
     setRuntimeProvisionError(null);
@@ -725,10 +910,36 @@ export function SettingsPage({
       {!backendReady && <div className="settings-message error">Connect the local backend to manage storage.</div>}
 
       <nav className="settings-section-nav" aria-label="Settings sections">
+        <a href="#generation-preview-title"><strong>Generation</strong><span>Live preview</span></a>
         <a href="#runtime-title"><strong>Runtime</strong><span>Diagnostics and provisioning</span></a>
+        <a href="#comfyui-runtime-title"><strong>ComfyUI</strong><span>Optional inference runtime</span></a>
         <a href="#storage-title"><strong>Storage</strong><span>Folders and model migration</span></a>
         <a href="#civitai-title"><strong>Provider access</strong><span>Civitai and authentication</span></a>
       </nav>
+
+      <section className="settings-panel" aria-labelledby="generation-preview-title">
+        <div className="settings-panel-heading">
+          <div><span>GENERATION</span><h2 id="generation-preview-title">Live generation preview</h2></div>
+          <span>{livePreviewEnabled ? "Enabled" : "Disabled"}</span>
+        </div>
+        <p>Show intermediate images while a job is running. Turning this off skips preview decoding to keep generation focused on the final images.</p>
+        <div className="settings-preview-control">
+          <div>
+            <strong>{livePreviewEnabled ? "Show live previews" : "Live previews are off"}</strong>
+            <span>Completed results still appear in Generate and Gallery.</span>
+          </div>
+          <button
+            aria-pressed={livePreviewEnabled}
+            className={`settings-preview-switch${livePreviewEnabled ? " enabled" : ""}`}
+            disabled={!backendReady || livePreviewSaving}
+            onClick={() => void updateLivePreviewSetting(!livePreviewEnabled)}
+            type="button"
+          >
+            <span />
+            {livePreviewSaving ? "Saving…" : livePreviewEnabled ? "On" : "Off"}
+          </button>
+        </div>
+      </section>
 
       <section className="settings-panel" aria-labelledby="runtime-title">
         <div className="settings-panel-heading">
@@ -830,6 +1041,67 @@ export function SettingsPage({
             )}
           </div>
         )}
+      </section>
+
+      <section className="settings-panel" aria-labelledby="comfyui-runtime-title">
+        <div className="settings-panel-heading">
+          <div><span>OPTIONAL INFERENCE ENGINE</span><h2 id="comfyui-runtime-title">ComfyUI runtime</h2></div>
+          <span>{comfyUiInstall?.status ?? "Checking..."}</span>
+        </div>
+        <p className="settings-explanation">
+          Install the NVIDIA portable runtime separately from Diffusers. It uses the same registered model files; checkpoints are not copied. The download is about {formatBytes(comfyUiInstall?.totalBytes ?? 2_049_102_226)} and installation needs approximately {formatBytes(comfyUiInstall?.estimatedDiskBytes ?? 8 * 1024 * 1024 * 1024)} of free space.
+        </p>
+        <div className="storage-setting-row">
+          <div className="storage-setting-info">
+            <strong>ComfyUI {comfyUiInstall?.version ?? "v0.48.0"}</strong>
+            <span>{comfyUiInstall?.message ?? "Optional runtime is not installed."}</span>
+            {comfyUiInstall?.availableDiskBytes !== null && comfyUiInstall?.availableDiskBytes !== undefined && (
+              <span>Available space · {formatBytes(comfyUiInstall.availableDiskBytes)}</span>
+            )}
+            {comfyUiInstall?.installedPath && <code>{comfyUiInstall.installedPath}</code>}
+            {comfyUiInstall && ["running", "cancelling"].includes(comfyUiInstall.status) && (
+              <>
+                <span>Phase · {comfyUiInstall.phase}</span>
+                <span>Download · {formatBytes(comfyUiInstall.downloadedBytes)} / {formatBytes(comfyUiInstall.totalBytes)}</span>
+                <div className="settings-progress-track" aria-label="ComfyUI runtime download progress">
+                  <span style={{ width: `${comfyUiInstall.totalBytes > 0 ? Math.min(100, comfyUiInstall.downloadedBytes / comfyUiInstall.totalBytes * 100) : 0}%` }} />
+                </div>
+              </>
+            )}
+          </div>
+          {comfyUiInstall && ["running", "cancelling"].includes(comfyUiInstall.status) ? (
+            <button disabled={comfyUiInstall.status === "cancelling"} onClick={() => void cancelComfyUiInstall()} type="button">Cancel</button>
+          ) : (
+            <button disabled={!backendReady || comfyUiInstall?.status === "installed"} onClick={() => void startComfyUiInstall()} type="button">
+              {comfyUiInstall?.status === "installed" ? "Installed" : comfyUiInstall?.status === "failed" ? "Retry installation" : "Install ComfyUI"}
+            </button>
+          )}
+        </div>
+        <div className="engine-preference">
+          <div className="settings-panel-heading">
+            <div><span>DEFAULT FOR NEW GENERATIONS</span><h3>Inference engine</h3></div>
+            <span>{enginePreference?.engine === "comfyui" ? "ComfyUI" : "Diffusers"}</span>
+          </div>
+          <p className="settings-explanation">The same supported SD 1.5 and SDXL checkpoint files can be used with either engine. Model files are shared and are not duplicated.</p>
+          <div className="engine-preference-options">
+            <button
+              className={enginePreference?.engine === "diffusers" ? "selected" : ""}
+              disabled={!enginePreference || enginePreferenceSaving || !backendReady}
+              onClick={() => void updateEnginePreference("diffusers")}
+              type="button"
+            >
+              <strong>Diffusers</strong><span>Default engine, uses the current managed Python runtime.</span>
+            </button>
+            <button
+              className={enginePreference?.engine === "comfyui" ? "selected" : ""}
+              disabled={!enginePreference?.comfyui_installed || enginePreferenceSaving || !backendReady}
+              onClick={() => void updateEnginePreference("comfyui")}
+              type="button"
+            >
+              <strong>ComfyUI</strong><span>{enginePreference?.comfyui_installed ? "Optional workflow engine, starts locally when needed." : "Install the optional runtime above to enable this engine."}</span>
+            </button>
+          </div>
+        </div>
       </section>
 
       <section className="settings-panel" aria-labelledby="civitai-title">

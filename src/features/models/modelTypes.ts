@@ -24,6 +24,7 @@ export interface ModelSummary {
   provider_model_id: string | null;
   sha256: string;
   trigger_tokens: string[];
+  preview_images: string[];
 }
 
 export interface ModelListResponse {

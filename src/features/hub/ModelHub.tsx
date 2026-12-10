@@ -322,6 +322,7 @@ export function ModelHub({
   }, [hubPreferences]);
   const [models, setModels] = useState<HubModel[]>([]);
   const [selected, setSelected] = useState<HubModel | null>(null);
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [versionId, setVersionId] = useState("");
   const [fileId, setFileId] = useState("");
   const [downloads, setDownloads] = useState<DownloadJob[]>([]);
@@ -334,12 +335,37 @@ export function ModelHub({
   const [startingDownload, setStartingDownload] = useState(false);
 
   useEffect(() => {
+    if (previewIndex === null) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPreviewIndex(null);
+      if (event.key === "ArrowRight" && selected?.preview_images.length) {
+        setPreviewIndex((current) => current === null
+          ? null
+          : (current + 1) % selected.preview_images.length);
+      }
+      if (event.key === "ArrowLeft" && selected?.preview_images.length) {
+        setPreviewIndex((current) => current === null
+          ? null
+          : (current - 1 + selected.preview_images.length) % selected.preview_images.length);
+      }
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [previewIndex, selected]);
+
+  useEffect(() => {
     if (error) notify(error, "error");
   }, [error]);
 
   useEffect(() => {
     if (notice) notify(notice, "success");
   }, [notice]);
+
+  useEffect(() => {
+    if (!favoriteStyle || favoriteStyle === "none") return;
+    const style = favoriteStyle === "3d" ? "3D / CGI" : favoriteStyle;
+    notify(`Model suggestions are filtered for ${style}. Categories are discovery hints; review model details before downloading.`, "info");
+  }, [favoriteStyle]);
 
   const refreshDownloads = useCallback(async () => {
     const [downloadResponse, storageResponse] = await Promise.all([
@@ -642,25 +668,16 @@ export function ModelHub({
         </label>
       </header>
 
-      <aside className="hub-disclaimer">
-        Categories and tags are application-generated discovery labels, not safety guarantees.
-        Respect local law, model licenses, creator attribution, and provider restrictions.
-      </aside>
-
-      {favoriteStyle && favoriteStyle !== "none" && (
-        <aside className="hub-recommendation-note">
-          Showing checkpoint recommendations for <strong>{favoriteStyle === "3d" ? "3D / CGI" : favoriteStyle}</strong> with Stable Diffusion 1.5 compatibility. These community labels are discovery hints; review model details and license before downloading.
-          <button onClick={() => { updateHubPreference("category", ""); updateHubPreference("modelType", ""); updateHubPreference("architecture", ""); }} type="button">Clear recommendation filters</button>
-        </aside>
-      )}
-
       <nav className="hub-categories" aria-label="Model categories">
         <button className={!category ? "selected" : ""} onClick={() => updateHubPreference("category", "")} type="button">Featured</button>
         {categories.map((item) => (
           <button
             className={category === item ? "selected" : ""}
             key={item}
-            onClick={() => updateHubPreference("category", category === item ? "" : item)}
+            onClick={() => {
+              updateHubPreference("category", category === item ? "" : item);
+              notify("Categories are community discovery labels, not compatibility or safety guarantees. Review details and license before downloading.", "info");
+            }}
             type="button"
           >
             {item}
@@ -690,8 +707,12 @@ export function ModelHub({
               <button disabled={activeFilterCount === 0} onClick={() => { updateHubPreference("modelType", ""); updateHubPreference("architecture", ""); updateHubPreference("sort", "popular"); updateHubPreference("includeNsfw", false); }} type="button">Clear</button>
             </div>
             <label className="hub-nsfw-filter">
-              <input checked={includeNsfw} onChange={(event) => updateHubPreference("includeNsfw", event.currentTarget.checked)} type="checkbox" />
-              <span><strong>Include Unfiltered / NSFW</strong><small>Off by default · includes adult-tagged model listings</small></span>
+              <input checked={includeNsfw} onChange={(event) => {
+                const enabled = event.currentTarget.checked;
+                updateHubPreference("includeNsfw", enabled);
+                if (enabled) notify("Unfiltered results may include adult-tagged models. Provider labels may not catch every item.", "info");
+              }} type="checkbox" />
+              <span><strong>Include Unfiltered / NSFW</strong></span>
             </label>
             <label><span>Type</span><select value={modelType} onChange={(event) => updateHubPreference("modelType", event.currentTarget.value)}>
               <option value="">All types</option>
@@ -718,6 +739,7 @@ export function ModelHub({
             <strong>{category || "Featured models"}</strong>
             <span>{searching ? "Searching provider..." : `${models.length} results · ${provider === "civitai" ? "Civitai" : "Hugging Face"}`}</span>
           </div>
+          <div className="hub-model-scroll">
           {models.length === 0 && !searching ? (
             <div className="hub-empty">
               <h2>No models found</h2>
@@ -748,11 +770,13 @@ export function ModelHub({
               })}
             </div>
           )}
+          </div>
         </div>
 
         <aside className="hub-details">
           {selected ? (
             <>
+              <div className="hub-detail-scroll">
               <div className="hub-detail-title">
                 <span>{selected.provider === "civitai" ? "CIVITAI" : "HUGGING FACE"} · {selected.category}</span>
                 <h2>{selected.name}</h2>
@@ -760,8 +784,17 @@ export function ModelHub({
               </div>
               {selected.preview_images.length > 0 && (
                 <div className="hub-preview-strip">
-                  {selected.preview_images.slice(0, 4).map((image) => (
-                    <img key={image} alt={`Preview for ${selected.name}`} loading="lazy" referrerPolicy="no-referrer" src={image} />
+                  {selected.preview_images.slice(0, 4).map((image, index) => (
+                    <button
+                      aria-label={`Open preview ${index + 1} of ${selected.preview_images.length} for ${selected.name}`}
+                      className="hub-preview-button"
+                      key={image}
+                      onClick={() => setPreviewIndex(index)}
+                      type="button"
+                    >
+                      <img alt={`Preview ${index + 1} for ${selected.name}`} loading="lazy" referrerPolicy="no-referrer" src={image} />
+                      <span>View larger</span>
+                    </button>
                   ))}
                 </div>
               )}
@@ -823,6 +856,8 @@ export function ModelHub({
               <a className="hub-source-link" href={selected.source_url} rel="noreferrer" target="_blank">
                 View original {selected.provider === "civitai" ? "Civitai" : "Hugging Face"} page ↗
               </a>
+              </div>
+              <div className="hub-download-dock">
               <label className="hub-select">
                 <span>VERSION</span>
                 <select
@@ -854,6 +889,12 @@ export function ModelHub({
                   <span>{selectedFile.checksum ? `Provider ${selectedFile.checksum_algorithm?.toUpperCase()} checksum available` : "No provider checksum listed"}</span>
                 </div>
               )}
+              {!storage?.temporary_download_configured && (
+                <p className="hub-storage-warning">
+                  Set a temporary download directory before downloading large files.{" "}
+                  <button onClick={onOpenSettings} type="button">Open Settings</button>
+                </p>
+              )}
               <button
                 className={`hub-download-button${selectedDownloadActive ? " downloading" : ""}`}
                 aria-live="polite"
@@ -874,22 +915,55 @@ export function ModelHub({
               >
                 {downloadButtonLabel}
               </button>
-              {!storage?.temporary_download_configured && (
-                <p className="hub-storage-warning">
-                  Set a temporary download directory before downloading large files.{" "}
-                  <button onClick={onOpenSettings} type="button">Open Settings</button>
-                </p>
-              )}
+              </div>
             </>
           ) : (
-            <div className="hub-detail-empty">
+            <div className="hub-detail-scroll hub-detail-empty-wrap">
+              <div className="hub-detail-empty">
               <span>MODEL DETAILS</span>
               <h2>Select a model</h2>
               <p>Review provider attribution, files, compatibility, and license details before installing.</p>
+              </div>
             </div>
           )}
         </aside>
       </div>
+
+      {previewIndex !== null && selected?.preview_images[previewIndex] && (
+        <div
+          className="hub-image-viewer"
+          onClick={() => setPreviewIndex(null)}
+          role="presentation"
+        >
+          <div
+            aria-label={`Image preview for ${selected.name}`}
+            aria-modal="true"
+            className="hub-image-viewer-dialog"
+            onClick={(event) => event.stopPropagation()}
+            role="dialog"
+          >
+            <button className="hub-image-viewer-close" onClick={() => setPreviewIndex(null)} type="button" aria-label="Close preview">×</button>
+            {selected.preview_images.length > 1 && (
+              <button
+                className="hub-image-viewer-nav previous"
+                onClick={() => setPreviewIndex((previewIndex - 1 + selected.preview_images.length) % selected.preview_images.length)}
+                type="button"
+                aria-label="Previous preview"
+              >‹</button>
+            )}
+            <img src={selected.preview_images[previewIndex]} alt={`Preview ${previewIndex + 1} for ${selected.name}`} referrerPolicy="no-referrer" />
+            {selected.preview_images.length > 1 && (
+              <button
+                className="hub-image-viewer-nav next"
+                onClick={() => setPreviewIndex((previewIndex + 1) % selected.preview_images.length)}
+                type="button"
+                aria-label="Next preview"
+              >›</button>
+            )}
+            <span>{selected.name} · {previewIndex + 1} / {selected.preview_images.length}</span>
+          </div>
+        </div>
+      )}
 
     </section>
   );

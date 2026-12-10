@@ -13,6 +13,7 @@ from app.api.routes.generation import (
     router as generation_router,
 )
 from app.api.routes.models import router as models_router
+from app.api.routes.engines import router as engines_router
 from app.api.routes.model_hub import router as model_hub_router
 from app.api.routes.shutdown import router as shutdown_router
 from app.generation.service import GenerationServiceError
@@ -62,6 +63,7 @@ app.add_middleware(
 
 app.include_router(health_router, prefix="/api/v1")
 app.include_router(models_router, prefix="/api/v1/models", tags=["models"])
+app.include_router(engines_router, prefix="/api/v1/engines", tags=["engines"])
 app.include_router(model_hub_router, prefix="/api/v1/hub", tags=["model-hub"])
 app.include_router(
     generation_router,

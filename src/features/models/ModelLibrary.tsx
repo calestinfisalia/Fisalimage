@@ -78,6 +78,9 @@ function isModelSummary(value: unknown): value is ModelSummary {
     (typeof model.provider_model_id === "string" ||
       model.provider_model_id === null) &&
     typeof model.sha256 === "string" &&
+    (model.preview_images === undefined ||
+      (Array.isArray(model.preview_images) &&
+        model.preview_images.every((image) => typeof image === "string"))) &&
     (model.trigger_tokens === undefined ||
       (Array.isArray(model.trigger_tokens) &&
         model.trigger_tokens.every((token) => typeof token === "string")))
@@ -162,6 +165,7 @@ function formatDate(value: string): string {
 
 function ModelCard({
   model,
+  baseUrl,
   runtime,
   confirming,
   confirmingArchitecture,
@@ -178,6 +182,7 @@ function ModelCard({
   onUnload,
 }: {
   model: ModelSummary;
+  baseUrl: string;
   runtime: ModelRuntime;
   confirming: boolean;
   confirmingArchitecture: boolean;
@@ -193,6 +198,30 @@ function ModelCard({
   onLoad: () => void;
   onUnload: () => void;
 }) {
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const previews = (model.preview_images ?? []).map(
+    (_preview, index) => `${baseUrl}/api/v1/models/${model.id}/preview/${index}`,
+  );
+  const hasPreview = previews.length > 0 && !previewFailed;
+  useEffect(() => {
+    if (previewIndex === null) return;
+    const handlePreviewKeys = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPreviewIndex(null);
+      if (event.key === "ArrowRight") {
+        setPreviewIndex((current) => current === null
+          ? null
+          : (current + 1) % previews.length);
+      }
+      if (event.key === "ArrowLeft") {
+        setPreviewIndex((current) => current === null
+          ? null
+          : (current - 1 + previews.length) % previews.length);
+      }
+    };
+    window.addEventListener("keydown", handlePreviewKeys);
+    return () => window.removeEventListener("keydown", handlePreviewKeys);
+  }, [previewIndex, previews.length]);
   const canLoad =
     model.file_exists &&
     model.model_type === "checkpoint" &&
@@ -247,21 +276,40 @@ function ModelCard({
 
   return (
     <article className="model-card">
-      <div className="model-card-top">
-        <span className={`model-type-tag type-${model.model_type}`}>
-          {modelTypeLabels[model.model_type]}
-        </span>
-        <span className="model-architecture">{model.architecture}</span>
-      </div>
-      <h3 title={model.filename}>{model.filename}</h3>
-      <div className="model-facts">
-        <div>
-          <span>FILE SIZE</span>
-          <strong>{formatFileSize(model.file_size_bytes)}</strong>
-        </div>
-        <div>
-          <span>IMPORTED</span>
-          <strong>{formatDate(model.imported_at)}</strong>
+      <div className="model-card-hero">
+        <button
+          aria-label={hasPreview ? `Open sample image for ${model.filename}` : "No sample image available"}
+          className={`model-card-preview${hasPreview ? " has-preview" : ""}`}
+          disabled={!hasPreview}
+          onClick={() => setPreviewIndex(0)}
+          type="button"
+        >
+          {hasPreview ? (
+            <img alt={`Sample image for ${model.filename}`} loading="lazy" onError={() => setPreviewFailed(true)} src={previews[0]} />
+          ) : (
+            <span className={`model-preview-placeholder type-${model.model_type}`}>
+              <strong aria-hidden="true">{model.model_type === "checkpoint" ? "✦" : model.model_type === "lora" ? "◈" : model.model_type === "vae" ? "◉" : model.model_type === "embedding" ? "Aa" : "⌘"}</strong>
+              <small>Sample image unavailable</small>
+            </span>
+          )}
+          {previews.length > 0 && previews.length > 1 && <i>{previews.length} samples</i>}
+        </button>
+        <div className="model-card-identity">
+          <div className="model-card-top">
+            <span className={`model-type-tag type-${model.model_type}`}>
+              {modelTypeLabels[model.model_type]}
+            </span>
+            <span className="model-architecture">{model.architecture}</span>
+          </div>
+          <h3 title={model.filename}>{model.filename}</h3>
+          <div className="model-facts">
+            <div><span>FILE SIZE</span><strong>{formatFileSize(model.file_size_bytes)}</strong></div>
+            <div><span>IMPORTED</span><strong>{formatDate(model.imported_at)}</strong></div>
+          </div>
+          <div className={`model-file-status ${model.file_exists ? "present" : "missing"}`}>
+            <span className="status-dot" />
+            {model.file_exists ? "File available" : "File missing from storage"}
+          </div>
         </div>
       </div>
       <div className="model-location">
@@ -284,10 +332,6 @@ function ModelCard({
           )}
         </div>
       )}
-      <div className={`model-file-status ${model.file_exists ? "present" : "missing"}`}>
-        <span className="status-dot" />
-        {model.file_exists ? "File available" : "File missing from storage"}
-      </div>
       <div
         className={`model-compatibility ${canLoad ? "compatible" : "incompatible"}`}
       >
@@ -407,6 +451,27 @@ function ModelCard({
         >
           Remove from library
         </button>
+      )}
+      {previewIndex !== null && previews[previewIndex] && (
+        <div className="model-image-viewer" onClick={() => setPreviewIndex(null)} role="presentation">
+          <div
+            aria-label={`Sample images for ${model.filename}`}
+            aria-modal="true"
+            className="model-image-viewer-dialog"
+            onClick={(event) => event.stopPropagation()}
+            role="dialog"
+          >
+            <button aria-label="Close sample image" className="model-image-viewer-close" onClick={() => setPreviewIndex(null)} type="button">×</button>
+            {previews.length > 1 && (
+              <button aria-label="Previous sample" className="model-image-viewer-nav previous" onClick={() => setPreviewIndex((previewIndex - 1 + previews.length) % previews.length)} type="button">‹</button>
+            )}
+            <img src={previews[previewIndex]} alt={`Sample ${previewIndex + 1} for ${model.filename}`} />
+            {previews.length > 1 && (
+              <button aria-label="Next sample" className="model-image-viewer-nav next" onClick={() => setPreviewIndex((previewIndex + 1) % previews.length)} type="button">›</button>
+            )}
+            <span>{model.filename} · Sample {previewIndex + 1} of {previews.length}</span>
+          </div>
+        </div>
       )}
     </article>
   );
@@ -858,6 +923,7 @@ export function ModelLibrary({
               confirmingArchitecture={confirmingArchitectureId === model.id}
               key={model.id}
               model={model}
+              baseUrl={baseUrl}
               onAskConfirmArchitecture={() =>
                 setConfirmingArchitectureId(model.id)
               }

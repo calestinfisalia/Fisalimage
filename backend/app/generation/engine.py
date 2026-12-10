@@ -828,10 +828,18 @@ class StableDiffusion15Engine:
 
 
 class ArchitectureInferenceEngine:
-    def __init__(self) -> None:
+    def __init__(self, model_manager: Any | None = None) -> None:
         self.sd15 = StableDiffusion15Engine()
         self.sdxl = StableDiffusionXLEngine()
+        self.comfyui = None
+        self.model_manager = model_manager
         self._active_architecture: str | None = None
+        self._active_engine = "diffusers"
+
+    def _selected_engine(self) -> str:
+        if self.model_manager is None:
+            return "diffusers"
+        return self.model_manager.get_inference_engine()
 
     def system_info(self) -> dict[str, Any]:
         if self._active_architecture == "Stable Diffusion XL":
@@ -844,6 +852,21 @@ class ArchitectureInferenceEngine:
         return self.sd15.vae_runtime()
 
     def load_model(self, model: ModelRecord) -> None:
+        if self._selected_engine() == "comfyui":
+            if self.comfyui is None:
+                from app.generation.comfyui_engine import ComfyUIEngine
+
+                self.comfyui = ComfyUIEngine(self.model_manager)
+            self.sd15.unload_model()
+            self.sdxl.unload_model()
+            self.comfyui.load_model(model)
+            self._active_architecture = model.architecture
+            self._active_engine = "comfyui"
+            return
+        if self._active_engine == "comfyui" and self.comfyui is not None:
+            self.comfyui.unload_model()
+            self._active_engine = "diffusers"
+        self._active_engine = "diffusers"
         if model.architecture == "Stable Diffusion XL":
             self.sd15.unload_model()
             self.sdxl.load_model(model)
@@ -859,9 +882,16 @@ class ArchitectureInferenceEngine:
         )
 
     def unload_model(self) -> None:
+        if self.comfyui is not None:
+            self.comfyui.unload_model()
         self.sd15.unload_model()
         self.sdxl.unload_model()
         self._active_architecture = None
+        self._active_engine = "diffusers"
+
+    def shutdown(self) -> None:
+        if self.comfyui is not None:
+            self.comfyui.shutdown()
 
     def generate(
         self,
@@ -876,7 +906,54 @@ class ArchitectureInferenceEngine:
         input_mask: dict[str, Any] | None = None,
         denoising_strength: float = 0.55,
     ) -> Image.Image:
+        if self._selected_engine() == "comfyui":
+            if self.comfyui is None:
+                from app.generation.comfyui_engine import ComfyUIEngine
+
+                self.comfyui = ComfyUIEngine(self.model_manager)
+            if embeddings:
+                logger.info(
+                    "Routing generation through Diffusers because ComfyUI textual-inversion support is not configured."
+                )
+                self.comfyui.unload_model()
+                self._active_engine = "diffusers"
+                if model.architecture == "Stable Diffusion XL":
+                    self.sdxl.load_model(model)
+                    self._active_architecture = model.architecture
+                    return self.sdxl.generate(
+                        model, request, progress, cancel_event,
+                        loras=loras, vae=vae, embeddings=embeddings,
+                        input_image=input_image, input_mask=input_mask,
+                        denoising_strength=denoising_strength,
+                    )
+                if model.architecture == "Stable Diffusion 1.5":
+                    self.sd15.load_model(model)
+                    self._active_architecture = model.architecture
+                    return self.sd15.generate(
+                        model, request, progress, cancel_event,
+                        loras=loras, vae=vae, embeddings=embeddings,
+                        input_image=input_image, input_mask=input_mask,
+                        denoising_strength=denoising_strength,
+                    )
+                raise InferenceUnavailableError(
+                    f"Unsupported checkpoint architecture: {model.architecture}"
+                )
+            self._active_architecture = model.architecture
+            self._active_engine = "comfyui"
+            return self.comfyui.generate(
+                model,
+                request,
+                progress,
+                cancel_event,
+                loras=loras,
+                vae=vae,
+                embeddings=embeddings,
+                input_image=input_image,
+                input_mask=input_mask,
+                denoising_strength=denoising_strength,
+            )
         if model.architecture == "Stable Diffusion XL":
+            self._active_engine = "diffusers"
             self._active_architecture = "Stable Diffusion XL"
             return self.sdxl.generate(
                 model,
@@ -891,6 +968,7 @@ class ArchitectureInferenceEngine:
                 denoising_strength=denoising_strength,
             )
         if model.architecture == "Stable Diffusion 1.5":
+            self._active_engine = "diffusers"
             self._active_architecture = "Stable Diffusion 1.5"
             return self.sd15.generate(
                 model,

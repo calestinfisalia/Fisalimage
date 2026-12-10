@@ -83,6 +83,10 @@ class GenerationRequest(BaseModel):
             raise ValueError("Prompt must contain at least one non-whitespace character.")
         return value
 
+
+class GenerationPreviewSettings(BaseModel):
+    live_preview_enabled: bool
+
     @field_validator("loras")
     @classmethod
     def lora_ids_must_be_unique(
