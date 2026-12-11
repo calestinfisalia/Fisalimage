@@ -2,11 +2,12 @@
 
 Fisalimage is a local-first desktop application built with Tauri 2,
 React, TypeScript, and a Python/FastAPI service. The current Windows build
-provides a managed local API, Safetensors Model Library, native Stable
-Diffusion 1.5 and SDXL generation, provider-backed Model Hub discovery and
-downloads, and Image-to-Image generation. The Gallery provides separate
-generation-history browsing and image management. Flux inference is not
-implemented.
+provides a managed local API, Safetensors Model Library, Stable Diffusion 1.5
+and SDXL generation through Diffusers, an optional managed ComfyUI runtime,
+provider-backed Model Hub discovery and downloads, and Image-to-Image
+generation. The Gallery provides generation-history browsing and image
+management. Automatic engine routing is available, with a manual override in
+Settings. Flux inference is not implemented.
 
 ## Current platform target
 
@@ -140,8 +141,9 @@ or creator-supplied taxonomy. A provider API may omit information, filter
 results by region, or rate-limit requests. Downloads are limited to listed
 Safetensors files, verified against provider SHA-256 checksums when supplied,
 then safely inspected and registered. Unknown architectures stay unknown;
-download availability does not imply inference support. Current compatibility
-is limited to SD 1.5 checkpoint inference.
+download availability does not imply inference support. Current checkpoint
+compatibility covers SD 1.5 and SDXL; support for add-on models such as LoRAs
+and VAEs depends on the selected architecture and inference engine.
 
 Public search and model details do not require credentials. For gated Hugging
 Face files, set `HF_TOKEN` or `HUGGING_FACE_HUB_TOKEN` before starting the
@@ -189,11 +191,12 @@ unknown until the user explicitly confirms it. Confirmation should only be
 used when the LoRA source/base architecture is trusted; unknown, SDXL, Flux,
 and missing LoRAs are not passed to the inference engine. Generate supports
 multiple LoRAs with independent weights (default `0.8`, range `0.0`–`2.0`).
-The Diffusers adapters are applied to the active SD 1.5 pipeline and unloaded
-after each image so their weights cannot leak into subsequent jobs. A failed
-load or application fails the generation rather than silently generating
-without the requested LoRAs. The backend requirements include PEFT, which
-Diffusers uses for adapter loading and unloading.
+With Diffusers, adapters are applied to the active SD 1.5 pipeline and unloaded
+after each image so their weights cannot leak into subsequent jobs. With
+ComfyUI, LoRAs are loaded through the ComfyUI workflow. A failed load or
+application fails the generation rather than silently generating without the
+requested LoRAs. The backend requirements include PEFT, which Diffusers uses
+for adapter loading and unloading.
 
 Queue jobs persist each selected LoRA ID and weight. Their history additionally
 stores immutable LoRA name and SHA-256 snapshots, so Gallery and queue history
@@ -434,6 +437,26 @@ SDXL checkpoints are detected and loaded through a separate
 - Real SDXL GPU validation remains blocked until a suitable checkpoint is
   available locally.
 
+### Optional ComfyUI inference engine
+
+On Windows x64, Settings can install the pinned ComfyUI NVIDIA portable runtime
+under the application's data directory. The runtime is optional and is
+downloaded only after the user starts installation. It shares the registered
+checkpoint, LoRA, and VAE files; it does not duplicate model weights. Its
+managed API binds to loopback and the application starts it on demand for
+inference.
+
+In **Settings > Inference & Engines**, Automatic routing selects ComfyUI for
+registered SD 1.5 checkpoints when the runtime is installed, and Diffusers for
+SDXL or when ComfyUI is unavailable. Users can turn automatic routing off and
+select Diffusers or ComfyUI manually. Textual-inversion embeddings use
+Diffusers because the ComfyUI adapter does not currently implement them.
+ComfyUI currently accepts registered SD 1.5 and SDXL checkpoint models whose
+architecture has been inferred or explicitly confirmed in Model Library.
+Other model families and custom ComfyUI workflows are not supported by this
+adapter. This is an inference adapter for the app's fixed workflow, not a
+general-purpose ComfyUI workflow editor.
+
 ## Checks
 
 ```powershell
@@ -445,7 +468,7 @@ cargo fmt --manifest-path src-tauri\Cargo.toml -- --check
 
 The frontend's connection indicator and CUDA status reflect the running local
 backend and detected device. Generation is not available until a compatible
-local SD 1.5 checkpoint and configuration assets are available. Provider
+local checkpoint and its required runtime/support files are available. Provider
 search/detail integration was exercised against the live public Hugging Face
 and Civitai APIs; prior milestone validation also used a real Civitai model
 download and RTX 5060 desktop inference. Current download recovery tests use

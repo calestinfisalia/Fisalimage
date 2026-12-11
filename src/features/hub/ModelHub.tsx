@@ -668,73 +668,35 @@ export function ModelHub({
         </label>
       </header>
 
-      <nav className="hub-categories" aria-label="Model categories">
-        <button className={!category ? "selected" : ""} onClick={() => updateHubPreference("category", "")} type="button">Featured</button>
-        {categories.map((item) => (
-          <button
-            className={category === item ? "selected" : ""}
-            key={item}
-            onClick={() => {
-              updateHubPreference("category", category === item ? "" : item);
-              notify("Categories are community discovery labels, not compatibility or safety guarantees. Review details and license before downloading.", "info");
-            }}
-            type="button"
-          >
-            {item}
-          </button>
-        ))}
-      </nav>
-
-      <div className="hub-filter-bar">
-        <label className="hub-search">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.4" /><path d="m16 16 4.2 4.2" /></svg>
-          <input
-            onChange={(event) => updateHubPreference("query", event.currentTarget.value)}
-            placeholder="Search models by name, creator, or tag"
-            value={query}
-          />
-          {query && <button aria-label="Clear search" className="hub-search-clear" onClick={() => updateHubPreference("query", "")} type="button">&#x00D7;</button>}
-        </label>
-        <details className="hub-filter-menu">
-          <summary>
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16l-6.3 7.1v5.4l-3.4 1.8v-7.2L4 5Z" /></svg>
-            <span>Filters</span>
-            {activeFilterCount > 0 && <strong>{activeFilterCount}</strong>}
-          </summary>
-          <div className="hub-filter-popover">
-            <div className="hub-filter-popover-heading">
-              <strong>Refine results</strong>
-              <button disabled={activeFilterCount === 0} onClick={() => { updateHubPreference("modelType", ""); updateHubPreference("architecture", ""); updateHubPreference("sort", "popular"); updateHubPreference("includeNsfw", false); }} type="button">Clear</button>
-            </div>
-            <label className="hub-nsfw-filter">
-              <input checked={includeNsfw} onChange={(event) => {
-                const enabled = event.currentTarget.checked;
-                updateHubPreference("includeNsfw", enabled);
-                if (enabled) notify("Unfiltered results may include adult-tagged models. Provider labels may not catch every item.", "info");
-              }} type="checkbox" />
-              <span><strong>Include Unfiltered / NSFW</strong></span>
-            </label>
-            <label><span>Type</span><select value={modelType} onChange={(event) => updateHubPreference("modelType", event.currentTarget.value)}>
-              <option value="">All types</option>
-              {modelTypes.map((item) => <option key={item} value={item}>{item}</option>)}
-            </select></label>
-            <label><span>Architecture</span><select value={architecture} onChange={(event) => updateHubPreference("architecture", event.currentTarget.value)}>
-              <option value="">All architectures</option>
-              {architectures.map((item) => <option key={item} value={item}>{item}</option>)}
-            </select></label>
-            <label><span>Sort</span><select value={sort} onChange={(event) => updateHubPreference("sort", event.currentTarget.value)}>
-              <option value="popular">Popularity</option>
-              <option value="recent">Recently updated</option>
-            </select></label>
-            <button className="hub-filter-refresh" disabled={searching} onClick={() => setRefresh((value) => value + 1)} type="button">
-              {searching ? "Updating results..." : "Refresh results"}
-            </button>
-          </div>
-        </details>
-      </div>
-
       <div className="hub-browser">
         <div className="hub-results">
+          <nav className="hub-categories" aria-label="Model categories">
+            <button className={!category ? "selected" : ""} onClick={() => updateHubPreference("category", "")} type="button">Featured</button>
+            {categories.map((item) => (
+              <button className={category === item ? "selected" : ""} key={item} onClick={() => {
+                updateHubPreference("category", category === item ? "" : item);
+                notify("Categories are community discovery labels, not compatibility or safety guarantees. Review details and license before downloading.", "info");
+              }} type="button">{item}</button>
+            ))}
+          </nav>
+          <div className="hub-filter-bar">
+            <label className="hub-search">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.4" /><path d="m16 16 4.2 4.2" /></svg>
+              <input onChange={(event) => updateHubPreference("query", event.currentTarget.value)} placeholder="Search models by name, creator, or tag" value={query} />
+              {query && <button aria-label="Clear search" className="hub-search-clear" onClick={() => updateHubPreference("query", "")} type="button">&#x00D7;</button>}
+            </label>
+            <details className="hub-filter-menu">
+              <summary><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16l-6.3 7.1v5.4l-3.4 1.8v-7.2L4 5Z" /></svg><span>Filters</span>{activeFilterCount > 0 && <strong>{activeFilterCount}</strong>}</summary>
+              <div className="hub-filter-popover">
+                <div className="hub-filter-popover-heading"><strong>Refine results</strong><button disabled={activeFilterCount === 0} onClick={() => { updateHubPreference("modelType", ""); updateHubPreference("architecture", ""); updateHubPreference("sort", "popular"); updateHubPreference("includeNsfw", false); }} type="button">Clear</button></div>
+                <label className="hub-nsfw-filter"><input checked={includeNsfw} onChange={(event) => { const enabled = event.currentTarget.checked; updateHubPreference("includeNsfw", enabled); if (enabled) notify("Unfiltered results may include adult-tagged models. Provider labels may not catch every item.", "info"); }} type="checkbox" /><span><strong>Include Unfiltered / NSFW</strong></span></label>
+                <label><span>Type</span><select value={modelType} onChange={(event) => updateHubPreference("modelType", event.currentTarget.value)}><option value="">All types</option>{modelTypes.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
+                <label><span>Architecture</span><select value={architecture} onChange={(event) => updateHubPreference("architecture", event.currentTarget.value)}><option value="">All architectures</option>{architectures.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
+                <label><span>Sort</span><select value={sort} onChange={(event) => updateHubPreference("sort", event.currentTarget.value)}><option value="popular">Popularity</option><option value="recent">Recently updated</option></select></label>
+                <button className="hub-filter-refresh" disabled={searching} onClick={() => setRefresh((value) => value + 1)} type="button">{searching ? "Updating results..." : "Refresh results"}</button>
+              </div>
+            </details>
+          </div>
           <div className="hub-result-heading">
             <strong>{category || "Featured models"}</strong>
             <span>{searching ? "Searching provider..." : `${models.length} results · ${provider === "civitai" ? "Civitai" : "Hugging Face"}`}</span>

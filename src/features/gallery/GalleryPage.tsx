@@ -15,6 +15,7 @@ interface GalleryPageProps {
   baseUrl: string;
   backendReady: boolean;
   active: boolean;
+  onUsePrompt: (job: GenerationJob) => void;
   onRefineImage: (asset: InputImageAsset, prompt: string, negativePrompt: string) => void;
 }
 
@@ -45,6 +46,16 @@ function formatDuration(value: number | null): string {
   return value < 60
     ? `${value.toFixed(1)} sec`
     : `${Math.floor(value / 60)} min ${Math.round(value % 60)} sec`;
+}
+
+function GalleryIcon({ name }: { name: "delete" | "folder" | "edit" | "info" }) {
+  const paths = {
+    delete: <><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7" /><path d="M10 11v5m4-5v5" /></>,
+    folder: <path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h4l2 2h6a2.5 2.5 0 0 1 2.5 2.5v8A2.5 2.5 0 0 1 18 20H6a2.5 2.5 0 0 1-2.5-2.5zM4 10h16" />,
+    edit: <path d="m14 5 5 5M4 20l4.1-.8L19 8.3a2.1 2.1 0 0 0-3-3L5.1 16.2 4 20Zm0 0h6" />,
+    info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v5m0-8h.01" /></>,
+  };
+  return <svg aria-hidden="true" viewBox="0 0 24 24">{paths[name]}</svg>;
 }
 
 function GalleryThumbnail({
@@ -91,6 +102,7 @@ export function GalleryPage({
   baseUrl,
   backendReady,
   active,
+  onUsePrompt,
   onRefineImage,
 }: GalleryPageProps) {
   const [history, setHistory] = useState<GenerationHistory | null>(null);
@@ -102,6 +114,7 @@ export function GalleryPage({
   const [sortOrder, setSortOrder] = useState<SortOrder>("newest");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedImageIndex, setSelectedImageIndex] = useState(0);
+  const [infoOpen, setInfoOpen] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [refiningId, setRefiningId] = useState<string | null>(null);
@@ -221,6 +234,7 @@ export function GalleryPage({
   useEffect(() => {
     setSelectedImageIndex(0);
     setFailedFullImage(false);
+    setInfoOpen(false);
   }, [selectedJob?.id]);
 
   useEffect(() => {
@@ -433,8 +447,9 @@ export function GalleryPage({
                     : "Automatic · checkpoint default"}
                 </small>
                 <small>{formatDate(job.created_at)}</small>
-                <div className="gallery-card-actions">
+                <div className="gallery-card-actions" aria-label="Image actions">
                   <button
+                    aria-label={job.image_urls.length > 1 ? "Choose an image to edit" : "Edit image details"}
                     disabled={!job.image_url || refiningId === job.id}
                     onClick={() => {
                       if (job.image_urls.length > 1) {
@@ -444,28 +459,18 @@ export function GalleryPage({
                         void refineImage(job, 0);
                       }
                     }}
+                    title={job.image_urls.length > 1 ? "Choose image to edit" : "Edit details"}
                     type="button"
-                  >
-                    {refiningId === job.id
-                      ? "Preparing…"
-                      : job.image_urls.length > 1
-                        ? "Choose image to fix"
-                        : "Fix details"}
-                  </button>
+                  ><GalleryIcon name="edit" /></button>
                   <button
-                    onClick={() => setSelectedId(job.id)}
-                    type="button"
-                  >
-                    Details
-                  </button>
-                  <button
+                    aria-label="Open image folder"
                     disabled={!job.image_url || openingId === job.id}
                     onClick={() => void openImageLocation(job)}
+                    title="Open folder"
                     type="button"
-                  >
-                    {openingId === job.id ? "Opening…" : "Show in Explorer"}
-                  </button>
+                  ><GalleryIcon name="folder" /></button>
                   <button
+                    aria-label={job.batch_size > 1 ? "Delete generated image batch" : "Delete image"}
                     className="gallery-delete"
                     disabled={
                       !job.image_url ||
@@ -473,10 +478,9 @@ export function GalleryPage({
                       ["queued", "loading_model", "running", "cancelling"].includes(job.status)
                     }
                     onClick={() => void deleteImage(job)}
+                    title={job.batch_size > 1 ? "Delete image batch" : "Delete image"}
                     type="button"
-                  >
-                    {deletingId === job.id ? "Deleting…" : "Delete image"}
-                  </button>
+                  ><GalleryIcon name="delete" /></button>
                 </div>
               </div>
             </article>
@@ -513,7 +517,8 @@ export function GalleryPage({
                 Close
               </button>
             </div>
-            <div className="gallery-lightbox-content">
+            <div className={`gallery-lightbox-content${infoOpen ? " info-open" : ""}`}>
+              <div className="gallery-viewer-main">
             {!selectedImageUrl || failedFullImage ? (
               <div className="gallery-missing-image gallery-full-missing">
                 {selectedImageUrl
@@ -547,7 +552,14 @@ export function GalleryPage({
                 ))}
               </div>
             )}
+              </div>
+              {infoOpen && (
+                <aside className="gallery-info-panel" aria-label="Image metadata">
             <dl className="gallery-details">
+              <div>
+                <dt>Model</dt>
+                <dd>{selectedJob.model_filename}</dd>
+              </div>
               <div>
                 <dt>Prompt</dt>
                 <dd>{selectedJob.prompt}</dd>
@@ -569,8 +581,24 @@ export function GalleryPage({
                 <dd>{selectedJob.steps}</dd>
               </div>
               <div>
+                <dt>Sampler</dt>
+                <dd>{selectedJob.scheduler}</dd>
+              </div>
+              <div>
+                <dt>Memory profile</dt>
+                <dd>{selectedJob.memory_profile}</dd>
+              </div>
+              <div>
                 <dt>Batch size</dt>
                 <dd>{selectedJob.batch_size}</dd>
+              </div>
+              <div>
+                <dt>Architecture</dt>
+                <dd>{selectedJob.architecture}</dd>
+              </div>
+              <div>
+                <dt>Created</dt>
+                <dd>{formatDate(selectedJob.created_at)}</dd>
               </div>
               <div>
                 <dt>Resolution</dt>
@@ -656,26 +684,52 @@ export function GalleryPage({
                 </dd>
               </div>
             </dl>
+                  <button
+                    className="gallery-use-prompt"
+                    onClick={() => {
+                      onUsePrompt(selectedJob);
+                      setSelectedId(null);
+                    }}
+                    type="button"
+                  >
+                    Use prompt and settings
+                  </button>
+                </aside>
+              )}
             </div>
             <div className="gallery-lightbox-actions">
               <button
-                className="gallery-fix-details"
+                aria-label={infoOpen ? "Hide image information" : "Show image information"}
+                aria-pressed={infoOpen}
+                className={`gallery-icon-button gallery-info-toggle${infoOpen ? " active" : ""}`}
+                onClick={() => setInfoOpen((open) => !open)}
+                title="Image information"
+                type="button"
+              >
+                <GalleryIcon name="info" />
+              </button>
+              <button
+                aria-label={`Edit image ${selectedImageIndex + 1}`}
+                className="gallery-icon-button gallery-edit-selected"
                 disabled={!selectedImageUrl || refiningId === selectedJob.id}
                 onClick={() => void refineImage(selectedJob, selectedImageIndex)}
+                title={`Edit image ${selectedImageIndex + 1}`}
                 type="button"
               >
-                {refiningId === selectedJob.id
-                  ? "Preparing image…"
-                  : `Fix details for image ${selectedImageIndex + 1}`}
+                <GalleryIcon name="edit" />
               </button>
               <button
+                aria-label="Open image folder"
+                className="gallery-icon-button"
                 disabled={!selectedJob.image_url || openingId === selectedJob.id}
                 onClick={() => void openImageLocation(selectedJob)}
+                title={openingId === selectedJob.id ? "Opening folder" : "Show in Explorer"}
                 type="button"
               >
-                {openingId === selectedJob.id ? "Opening…" : "Show in Explorer"}
+                <GalleryIcon name="folder" />
               </button>
               <button
+                aria-label="Delete image batch"
                 className="gallery-delete"
                 disabled={
                   !selectedJob.image_url ||
@@ -683,9 +737,10 @@ export function GalleryPage({
                   ["queued", "loading_model", "running", "cancelling"].includes(selectedJob.status)
                 }
                 onClick={() => void deleteImage(selectedJob)}
+                title={deletingId === selectedJob.id ? "Deleting" : "Delete image"}
                 type="button"
               >
-                {deletingId === selectedJob.id ? "Deleting…" : "Delete image"}
+                <GalleryIcon name="delete" />
               </button>
             </div>
           </div>

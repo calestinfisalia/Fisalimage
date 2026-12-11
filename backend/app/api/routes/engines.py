@@ -15,7 +15,7 @@ COMFYUI_VERSION = "v0.48.0"
 
 class EnginePreferenceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    engine: Literal["diffusers", "comfyui"]
+    engine: Literal["automatic", "diffusers", "comfyui"]
 
 
 def _comfyui_directory(manager: ModelManager) -> Path | None:
@@ -34,6 +34,7 @@ def _engine_response(manager: ModelManager) -> dict[str, object]:
     comfy_directory = _comfyui_directory(manager)
     return {
         "engine": manager.get_inference_engine(),
+        "manual_engine": manager.get_manual_inference_engine(),
         "available_engines": ["diffusers", *(["comfyui"] if comfy_directory else [])],
         "comfyui_installed": comfy_directory is not None,
         "comfyui_version": COMFYUI_VERSION,

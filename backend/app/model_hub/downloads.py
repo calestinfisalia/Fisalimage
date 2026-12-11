@@ -235,6 +235,30 @@ class DownloadManager:
             ).fetchall()
         return [self._to_response(row) for row in rows]
 
+    def delete_history(self, download_id: str | None = None) -> int:
+        """Remove finished download records without touching installed model files."""
+        removable = ("completed", "failed", "cancelled")
+        with self._lock, self._connect() as connection:
+            if download_id is not None:
+                row = connection.execute(
+                    "SELECT status FROM model_downloads WHERE id = ?", (download_id,)
+                ).fetchone()
+                if row is None:
+                    raise DownloadNotFoundError("The model download was not found.")
+                if row["status"] not in removable:
+                    raise DownloadConflictError(
+                        "Active, paused, and interrupted downloads cannot be removed from history."
+                    )
+                cursor = connection.execute(
+                    "DELETE FROM model_downloads WHERE id = ?", (download_id,)
+                )
+            else:
+                cursor = connection.execute(
+                    "DELETE FROM model_downloads WHERE status IN (?, ?, ?)", removable
+                )
+            connection.commit()
+            return cursor.rowcount
+
     def list_temporary_files(self) -> list[dict[str, Any]]:
         """List download staging files, marking resumable/in-flight files protected."""
         directory = Path(self.temporary_directory).resolve()

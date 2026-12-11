@@ -94,6 +94,21 @@ def list_downloads(
     )
 
 
+@router.delete("/downloads")
+def clear_download_history(
+    downloads: DownloadManager = Depends(get_download_manager),
+) -> dict[str, int]:
+    return {"deleted": downloads.delete_history()}
+
+
+@router.delete("/downloads/{download_id}")
+def delete_download_history_item(
+    download_id: str,
+    downloads: DownloadManager = Depends(get_download_manager),
+) -> dict[str, int]:
+    return {"deleted": downloads.delete_history(download_id)}
+
+
 @router.get("/downloads/{download_id}", response_model=HubDownloadResponse)
 def get_download(
     download_id: str,

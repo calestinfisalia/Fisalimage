@@ -1194,32 +1194,114 @@
   box-shadow: 0 0 22px rgb(151 126 255 / 14%);
 }
 
-.generation-live-preview-card.building .generation-live-preview-tile::after {
+.generation-live-preview-card.ambient .generation-live-preview-tile::before {
   position: absolute;
   z-index: 1;
-  inset: -35% auto -35% -55%;
-  width: 38%;
-  background: linear-gradient(
-    100deg,
-    transparent,
-    rgb(186 173 255 / 8%) 25%,
-    rgb(203 220 255 / 28%) 50%,
-    rgb(151 126 255 / 14%) 70%,
-    transparent
-  );
+  inset: 0;
+  background:
+    linear-gradient(132deg, transparent 38%, rgb(195 178 255 / 17%) 39%, transparent 40%),
+    linear-gradient(48deg, transparent 61%, rgb(111 218 255 / 13%) 62%, transparent 63%),
+    radial-gradient(ellipse at 50% 48%, rgb(143 119 255 / 10%), transparent 68%);
   content: "";
   pointer-events: none;
-  transform: skewX(-18deg);
-  animation: preview-shimmer 2.4s ease-in-out infinite;
+  animation: crystal-glint 5s ease-in-out infinite alternate;
 }
 
-@keyframes preview-shimmer {
+.generation-live-preview-card.ambient .generation-live-preview-tile::after {
+  position: absolute;
+  z-index: 1;
+  inset: -45% auto -45% -55%;
+  width: 44%;
+  background: linear-gradient(
+    108deg,
+    transparent 24%,
+    rgb(183 167 255 / 5%) 38%,
+    rgb(224 239 255 / 22%) 50%,
+    rgb(99 221 255 / 8%) 60%,
+    transparent 74%
+  );
+  content: "";
+  filter: blur(5px);
+  pointer-events: none;
+  transform: skewX(-20deg);
+  animation: crystal-shard-float 6s ease-in-out infinite;
+}
+
+.generation-ambient-particles {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.generation-ambient-particles > i {
+  position: absolute;
+  left: var(--particle-x);
+  top: var(--particle-y);
+  width: var(--particle-size);
+  height: var(--particle-size);
+  border-radius: 50%;
+  background: var(--particle-color);
+  box-shadow: 0 0 8px 2px color-mix(in srgb, var(--particle-color), transparent 35%);
+  opacity: 0;
+  animation: generation-dust-float var(--particle-duration) ease-in-out var(--particle-delay) infinite;
+}
+
+.generation-ambient-particles > i:nth-child(1) { --particle-x: 12%; --particle-y: 72%; --particle-size: 2px; --particle-color: #d9ccff; --particle-duration: 4.8s; --particle-delay: -1.2s; }
+.generation-ambient-particles > i:nth-child(2) { --particle-x: 24%; --particle-y: 38%; --particle-size: 3px; --particle-color: #8deaff; --particle-duration: 5.7s; --particle-delay: -3s; }
+.generation-ambient-particles > i:nth-child(3) { --particle-x: 34%; --particle-y: 83%; --particle-size: 2px; --particle-color: #ffffff; --particle-duration: 4.4s; --particle-delay: -2.1s; }
+.generation-ambient-particles > i:nth-child(4) { --particle-x: 43%; --particle-y: 25%; --particle-size: 2px; --particle-color: #b9a2ff; --particle-duration: 5.2s; --particle-delay: -0.6s; }
+.generation-ambient-particles > i:nth-child(5) { --particle-x: 54%; --particle-y: 65%; --particle-size: 3px; --particle-color: #a3f1ff; --particle-duration: 6.1s; --particle-delay: -4.3s; }
+.generation-ambient-particles > i:nth-child(6) { --particle-x: 63%; --particle-y: 43%; --particle-size: 2px; --particle-color: #f5edff; --particle-duration: 4.9s; --particle-delay: -2.6s; }
+.generation-ambient-particles > i:nth-child(7) { --particle-x: 72%; --particle-y: 78%; --particle-size: 2px; --particle-color: #b5a0ff; --particle-duration: 5.5s; --particle-delay: -1.8s; }
+.generation-ambient-particles > i:nth-child(8) { --particle-x: 82%; --particle-y: 31%; --particle-size: 3px; --particle-color: #95eaff; --particle-duration: 6.3s; --particle-delay: -3.7s; }
+.generation-ambient-particles > i:nth-child(9) { --particle-x: 91%; --particle-y: 61%; --particle-size: 2px; --particle-color: #ffffff; --particle-duration: 4.6s; --particle-delay: -0.9s; }
+.generation-ambient-particles > i:nth-child(10) { --particle-x: 18%; --particle-y: 17%; --particle-size: 2px; --particle-color: #8deaff; --particle-duration: 5.9s; --particle-delay: -4.8s; }
+.generation-ambient-particles > i:nth-child(11) { --particle-x: 77%; --particle-y: 14%; --particle-size: 2px; --particle-color: #d9ccff; --particle-duration: 5.1s; --particle-delay: -2.9s; }
+.generation-ambient-particles > i:nth-child(12) { --particle-x: 48%; --particle-y: 91%; --particle-size: 3px; --particle-color: #a3f1ff; --particle-duration: 6.5s; --particle-delay: -1.5s; }
+
+@keyframes crystal-glint {
   from {
-    transform: translateX(-30%) skewX(-18deg);
+    opacity: 0.38;
   }
 
   to {
-    transform: translateX(430%) skewX(-18deg);
+    opacity: 0.82;
+  }
+}
+
+@keyframes crystal-shard-float {
+  from {
+    transform: translate3d(-5%, 1%, 0) skewX(-20deg);
+  }
+
+  to {
+    transform: translate3d(210%, -1%, 0) skewX(-20deg);
+  }
+}
+
+@keyframes generation-dust-float {
+  0%, 100% {
+    opacity: 0;
+    transform: translate3d(-5px, 12px, 0) scale(0.7);
+  }
+
+  35% {
+    opacity: 0.82;
+  }
+
+  70% {
+    opacity: 0.45;
+    transform: translate3d(12px, -18px, 0) scale(1.2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .generation-live-preview-card.ambient .generation-live-preview-tile::before,
+  .generation-live-preview-card.ambient .generation-live-preview-tile::after,
+  .generation-live-preview-card.ambient .generation-ambient-particles > i {
+    animation: none;
   }
 }
 

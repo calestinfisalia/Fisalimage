@@ -102,10 +102,37 @@ export function DownloadsPage({ baseUrl, backendReady }: { baseUrl: string; back
     }
   };
 
+  const deleteHistory = async (item?: DownloadItem) => {
+    const finished = items.filter((entry) => ["completed", "failed", "cancelled"].includes(entry.status));
+    if (item && !["completed", "failed", "cancelled"].includes(item.status)) return;
+    if (!finished.length) return;
+    const message = item
+      ? `Remove “${item.filename}” from download history? Installed model files will stay on disk.`
+      : `Clear ${finished.length} finished download records? Installed model files will stay on disk.`;
+    if (!window.confirm(message)) return;
+    try {
+      const response = await fetch(
+        item ? `${baseUrl}/api/v1/hub/downloads/${item.id}` : `${baseUrl}/api/v1/hub/downloads`,
+        { method: "DELETE" },
+      );
+      const body: unknown = await jsonResponse(response);
+      if (typeof body !== "object" || body === null || typeof (body as { deleted?: unknown }).deleted !== "number") {
+        throw new Error("The download service returned an invalid history result.");
+      }
+      await refresh();
+      notify(item ? "Download removed from history." : "Finished download history cleared.", "success");
+    } catch (deleteError) {
+      setError(describeError(deleteError));
+    }
+  };
+
   return (
     <section className="downloads-page" aria-label="Downloads">
       <header className="downloads-heading">
-        <button disabled={refreshing || !backendReady} onClick={() => void refresh()} type="button">{refreshing ? "Refreshing..." : "Refresh"}</button>
+        <div className="downloads-toolbar">
+          <button disabled={!backendReady || !items.some((item) => ["completed", "failed", "cancelled"].includes(item.status))} onClick={() => void deleteHistory()} type="button">Clear finished history</button>
+          <button disabled={refreshing || !backendReady} onClick={() => void refresh()} type="button">{refreshing ? "Refreshing..." : "Refresh"}</button>
+        </div>
       </header>
       {!backendReady ? (
         <div className="downloads-empty">Connect the local backend to manage downloads.</div>
@@ -122,12 +149,13 @@ export function DownloadsPage({ baseUrl, backendReady }: { baseUrl: string; back
                 <div className="downloads-item-heading">
                   <div>
                     <strong>{item.filename}</strong>
-                    <span>{item.provider === "civitai" ? "Civitai" : "Hugging Face"} · {item.status}</span>
+                  <span>{item.provider === "civitai" ? "Civitai" : "Hugging Face"} · {item.status}</span>
                   </div>
                   <div className="downloads-actions">
                     {item.status === "downloading" && <button onClick={() => void act(item, "pause")} type="button">Pause</button>}
                     {["paused", "interrupted", "failed"].includes(item.status) && <button onClick={() => void act(item, "resume")} type="button">Resume</button>}
                     {["queued", "downloading", "paused", "interrupted", "failed"].includes(item.status) && <button onClick={() => void act(item, "cancel")} type="button">Cancel</button>}
+                    {["completed", "failed", "cancelled"].includes(item.status) && <button className="downloads-remove" onClick={() => void deleteHistory(item)} type="button">Remove</button>}
                   </div>
                 </div>
                 <div aria-label={percent === null ? "Download progress unknown" : `Download progress ${percent.toFixed(1)} percent`} className={`downloads-progress${percent === null && item.status === "downloading" ? " indeterminate" : ""}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}>

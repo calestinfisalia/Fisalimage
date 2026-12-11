@@ -43,12 +43,12 @@ export interface GenerationSystem {
   vae_filename: string | null;
 }
 
-interface SelectedLoRA {
+export interface SelectedLoRA {
   model_id: number;
   weight: number;
 }
 
-interface SelectedEmbedding {
+export interface SelectedEmbedding {
   model_id: number;
   enabled: boolean;
 }
@@ -60,6 +60,34 @@ export interface InputImageAsset {
   height: number;
   sha256: string;
   path: string;
+}
+
+export interface GenerationDraftSettings {
+  modelId: string;
+  width: string;
+  height: string;
+  memoryProfile: MemoryProfile;
+  steps: string;
+  batchSize: string;
+  guidanceScale: string;
+  randomSeed: boolean;
+  seed: string;
+  scheduler: SchedulerName;
+  selectedVaeId: string;
+  selectedLoras: SelectedLoRA[];
+  selectedEmbeddings: SelectedEmbedding[];
+  generationMode: "text2img" | "img2img" | "inpaint";
+  denoisingStrength: string;
+  imageAspectRatio: ImageAspectRatio;
+  imageLongEdge: string;
+  maskImageAssetId: string | null;
+}
+
+export interface GenerationPromptDraft {
+  prompt: string;
+  negativePrompt: string;
+  inputImage?: InputImageAsset;
+  settings?: GenerationDraftSettings;
 }
 
 type ImageAspectRatio =
@@ -79,7 +107,7 @@ interface GeneratePageProps {
   onOpenModelLibrary: () => void;
   onOpenQueue: () => void;
   onSystemStatusChange: (status: GenerationSystem | null) => void;
-  promptDraft: { prompt: string; negativePrompt: string; inputImage?: InputImageAsset } | null;
+  promptDraft: GenerationPromptDraft | null;
   onPromptDraftApplied: () => void;
 }
 
@@ -341,12 +369,14 @@ function LiveGenerationPreview({
   blur,
   label,
   tileAspectRatio,
+  ambientAnimation,
   onOpen,
 }: {
   src: string;
   blur: number;
   label: string;
   tileAspectRatio: string;
+  ambientAnimation: boolean;
   onOpen?: () => void;
 }) {
   const [displayedSource, setDisplayedSource] = useState("");
@@ -398,6 +428,13 @@ function LiveGenerationPreview({
           <strong>{label}</strong>
         </div>
       )}
+      {ambientAnimation && (
+        <div aria-hidden="true" className="generation-ambient-particles">
+          {Array.from({ length: 12 }, (_, particleIndex) => (
+            <i key={particleIndex} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -416,6 +453,7 @@ function BatchGenerationProgress({
   onOpenImage: (imageIndex: number) => void;
 }) {
   const livePreviewEnabled = useGenerationSettingsStore((state) => state.livePreviewEnabled);
+  const generationAnimationEnabled = useGenerationSettingsStore((state) => state.generationAnimationEnabled);
   const batchSize = Math.max(1, job.batch_size);
   const stepsPerImage = Math.max(1, job.steps);
   const totalStepsDone = Math.min(
@@ -436,29 +474,28 @@ function BatchGenerationProgress({
     : Math.floor(step / previewInterval) +
       (step === stepsPerImage && step % previewInterval !== 0 ? 1 : 0);
   const isGenerating = job.status === "running";
+  const isLoadingModel = job.status === "loading_model";
   const previewTileAspectRatio = batchSize === 1
     ? `${job.width} / ${job.height}`
     : "1 / 1";
   const heading = job.status === "cancelling"
     ? "Cancelling generation safely..."
     : job.status === "queued"
-      ? "Waiting for the inference worker..."
+      ? "Waiting for the generation worker"
       : job.status === "loading_model"
-        ? "Loading the local checkpoint..."
+        ? "Loading the local model"
         : completedImages === batchSize
-          ? "Finishing the image batch..."
+          ? "Saving the generated images"
           : completedImages > 0 && currentImageStep === 0
             ? `Image ${completedImages} complete · preparing image ${activeImageIndex + 1}`
-            : `Building image ${activeImageIndex + 1} of ${batchSize}`;
+            : `Generating image ${activeImageIndex + 1} of ${batchSize}`;
+
+  useEffect(() => {
+    notify(heading, "info");
+  }, [heading]);
 
   return (
     <>
-      <strong>{heading}</strong>
-      <span>
-        {isGenerating
-          ? `Image ${activeImageIndex + 1} · step ${currentImageStep} of ${stepsPerImage} · batch ${job.current_step} of ${job.total_steps} steps`
-          : `${batchSize} image batch · ${job.status === "cancelling" ? "stopping safely" : "preparing the model"}`}
-      </span>
       <div className={`generation-live-preview-grid count-${batchSize}`}>
         {Array.from({ length: batchSize }, (_, imageIndex) => {
           const imageStep = imageIndex < completedImages
@@ -468,6 +505,8 @@ function BatchGenerationProgress({
               : 0;
           const imageState = imageIndex < completedImages
             ? "complete"
+            : isLoadingModel
+              ? "preparing"
             : imageStep > 0 && isGenerating && imageIndex === activeImageIndex
               ? "building"
               : "waiting";
@@ -480,7 +519,8 @@ function BatchGenerationProgress({
           const completedImageUrl = job.image_urls[imageIndex]
             ? `${baseUrl}${job.image_urls[imageIndex]}`
             : null;
-          const src = completedImageUrl ?? (livePreviewEnabled
+          const canShowLivePreview = livePreviewEnabled && imageState === "building";
+          const src = completedImageUrl ?? (canShowLivePreview
             ? `${baseUrl}/api/v1/generation/jobs/${job.id}/preview?image_index=${imageIndex}&revision=${revision}`
             : "");
           const blur = imageState === "complete"
@@ -488,16 +528,27 @@ function BatchGenerationProgress({
             : Math.max(0, (1 - imageStep / stepsPerImage) * 6);
           const label = imageState === "complete"
             ? completedImageUrl ? "Image complete" : "Saving image..."
-            : imageState === "building"
-              ? (livePreviewEnabled ? "Building preview..." : "Live preview is off")
-              : "Waiting to start";
+            : imageState === "preparing"
+              ? "Loading model..."
+              : imageState === "building"
+                ? "Generating image..."
+                : "Waiting to start";
+          const cardStatus = imageState === "complete"
+            ? "Complete"
+            : imageState === "preparing"
+              ? "Loading model"
+              : imageState === "building"
+                ? "Generating"
+                : "Waiting";
+          const showAmbientAnimation = generationAnimationEnabled && imageState === "building";
 
           return (
             <div
-              className={`generation-live-preview-card ${imageState}`}
+              className={`generation-live-preview-card ${imageState}${showAmbientAnimation ? " ambient" : ""}`}
               key={imageIndex}
             >
               <LiveGenerationPreview
+                ambientAnimation={showAmbientAnimation}
                 blur={blur}
                 label={label}
                 onOpen={completedImageUrl ? () => onOpenImage(imageIndex) : undefined}
@@ -525,7 +576,7 @@ function BatchGenerationProgress({
                 </svg>
                 <strong>{imageProgress}%</strong>
               </div>
-              <span>Image {imageIndex + 1}</span>
+              <span>Image {imageIndex + 1} · {cardStatus}</span>
             </div>
           );
         })}
@@ -598,6 +649,7 @@ export function GeneratePage({
     useState<"text2img" | "img2img" | "inpaint">(savedPreferences.generationMode ?? "text2img");
   const [denoisingStrength, setDenoisingStrength] = useState(savedPreferences.denoisingStrength ?? "0.55");
   const [inputImage, setInputImage] = useState<InputImageAsset | null>(null);
+  const [reusableMaskImageAssetId, setReusableMaskImageAssetId] = useState<string | null>(null);
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const maskPaintedRef = useRef(false);
   const drawingMaskRef = useRef(false);
@@ -977,6 +1029,7 @@ export function GeneratePage({
         throw new Error("The backend returned invalid input-image metadata.");
       }
       setInputImage(body);
+      setReusableMaskImageAssetId(null);
       setSelectedImagePreset(null);
       const longEdge = Math.max(body.width, body.height);
       const dimensions = imageToImageDimensions(body.width, body.height, selectedArchitecture);
@@ -1023,6 +1076,52 @@ export function GeneratePage({
     }
   }, [inputImage, generationMode]);
 
+  useEffect(() => {
+    if (
+      generationMode !== "inpaint" ||
+      !inputImage ||
+      !reusableMaskImageAssetId ||
+      !baseUrl
+    ) {
+      return;
+    }
+    let current = true;
+    const maskImage = new window.Image();
+    maskImage.onload = () => {
+      if (!current) return;
+      const canvas = maskCanvasRef.current;
+      const context = canvas?.getContext("2d", { willReadFrequently: true });
+      if (!canvas || !context) return;
+      canvas.width = inputImage.width;
+      canvas.height = inputImage.height;
+      context.drawImage(maskImage, 0, 0, canvas.width, canvas.height);
+      const maskPixels = context.getImageData(0, 0, canvas.width, canvas.height);
+      for (let pixel = 0; pixel < maskPixels.data.length; pixel += 4) {
+        const maskValue = Math.max(
+          maskPixels.data[pixel],
+          maskPixels.data[pixel + 1],
+          maskPixels.data[pixel + 2],
+        );
+        maskPixels.data[pixel] = 255;
+        maskPixels.data[pixel + 1] = 255;
+        maskPixels.data[pixel + 2] = 255;
+        maskPixels.data[pixel + 3] = maskValue;
+      }
+      context.putImageData(maskPixels, 0, 0);
+      maskPaintedRef.current = true;
+      setMaskRevision((revision) => revision + 1);
+    };
+    maskImage.onerror = () => {
+      if (current) setError("The saved inpainting mask could not be restored.");
+    };
+    maskImage.src = `${baseUrl}/api/v1/generation/input-image/${reusableMaskImageAssetId}/preview`;
+    return () => {
+      current = false;
+      maskImage.onload = null;
+      maskImage.onerror = null;
+    };
+  }, [baseUrl, generationMode, inputImage, reusableMaskImageAssetId]);
+
   const paintMaskAtPointer = (event: PointerEvent<HTMLCanvasElement>) => {
     const canvas = event.currentTarget;
     const rect = canvas.getBoundingClientRect();
@@ -1040,7 +1139,11 @@ export function GeneratePage({
 
   const uploadInpaintingMask = async (): Promise<string | null> => {
     const canvas = maskCanvasRef.current;
-    if (!inputImage || !canvas || !maskPaintedRef.current) {
+    if (!inputImage || !canvas) {
+      throw new Error("Upload an image and paint over the area you want to repair.");
+    }
+    if (!maskPaintedRef.current) {
+      if (reusableMaskImageAssetId) return reusableMaskImageAssetId;
       throw new Error("Upload an image and paint over the area you want to repair.");
     }
     const exportCanvas = document.createElement("canvas");
@@ -1227,7 +1330,7 @@ export function GeneratePage({
     selectedEmbeddingsAreValid &&
     !submitting &&
     system?.current_generation_status === "idle" &&
-    (generationMode !== "inpaint" || (maskRevision >= 0 && maskPaintedRef.current)) &&
+    (generationMode !== "inpaint" || reusableMaskImageAssetId !== null || (maskRevision >= 0 && maskPaintedRef.current)) &&
     !(activeJob && isActive(activeJob.status));
   const canQueue =
     backendReady &&
@@ -1238,7 +1341,7 @@ export function GeneratePage({
     selectedVaeIsValid &&
     selectedEmbeddingsAreValid &&
     !submitting &&
-    (generationMode !== "inpaint" || (maskRevision >= 0 && maskPaintedRef.current)) &&
+    (generationMode !== "inpaint" || reusableMaskImageAssetId !== null || (maskRevision >= 0 && maskPaintedRef.current)) &&
     !(activeJob && isActive(activeJob.status));
   const controlsLocked =
     submitting ||
@@ -1302,11 +1405,40 @@ export function GeneratePage({
     setPrompt(promptDraft.prompt);
     setNegativePrompt(promptDraft.negativePrompt);
     setSelectedPromptPreset(null);
-    if (promptDraft.inputImage) {
+    if (promptDraft.settings) {
+      const settings = promptDraft.settings;
+      setSelectedModelId(settings.modelId);
+      setWidth(settings.width);
+      setHeight(settings.height);
+      setMemoryProfile(settings.memoryProfile);
+      setSteps(settings.steps);
+      setBatchSize(settings.batchSize);
+      setGuidanceScale(settings.guidanceScale);
+      setRandomSeed(settings.randomSeed);
+      setSeed(settings.seed);
+      setScheduler(settings.scheduler);
+      setSelectedVaeId(settings.selectedVaeId);
+      setSelectedLoras(settings.selectedLoras);
+      setSelectedEmbeddings(settings.selectedEmbeddings);
+      setDenoisingStrength(settings.denoisingStrength);
+      setImageAspectRatio(settings.imageAspectRatio);
+      setImageLongEdge(settings.imageLongEdge);
+      setInputImage(promptDraft.inputImage ?? null);
+      setGenerationMode(
+        promptDraft.inputImage ? settings.generationMode : "text2img",
+      );
+      setReusableMaskImageAssetId(
+        promptDraft.inputImage && settings.generationMode === "inpaint"
+          ? settings.maskImageAssetId
+          : null,
+      );
+      setSelectedImagePreset(null);
+    } else if (promptDraft.inputImage) {
       setInputImage(promptDraft.inputImage);
       setGenerationMode("inpaint");
       setDenoisingStrength("0.45");
       setSelectedImagePreset("inpaint-preserve");
+      setReusableMaskImageAssetId(null);
       setImageAspectRatio("source");
       setImageLongEdge(String(Math.max(promptDraft.inputImage.width, promptDraft.inputImage.height)));
       const dimensions = imageToImageDimensions(promptDraft.inputImage.width, promptDraft.inputImage.height, selectedArchitecture);
@@ -1510,6 +1642,7 @@ export function GeneratePage({
                         disabled={controlsLocked}
                         onClick={() => {
                           setInputImage(null);
+                          setReusableMaskImageAssetId(null);
                           setSelectedImagePreset(null);
                         }}
                         type="button"
@@ -1543,6 +1676,7 @@ export function GeneratePage({
                           const canvas = maskCanvasRef.current;
                           const context = canvas?.getContext("2d");
                           if (canvas && context) context.clearRect(0, 0, canvas.width, canvas.height);
+                          setReusableMaskImageAssetId(null);
                           maskPaintedRef.current = false;
                           setMaskRevision((revision) => revision + 1);
                         }}>Clear mask</button>

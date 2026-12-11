@@ -209,9 +209,29 @@ class ModelManager:
                     connection.execute(
                         """
                         INSERT OR IGNORE INTO app_settings (key, value)
-                        VALUES ('inference_engine', 'diffusers')
+                        VALUES ('inference_engine', 'automatic')
                         """
                     )
+                    preference_migrated = connection.execute(
+                        "SELECT value FROM app_settings WHERE key = 'inference_engine_preference_v2'"
+                    ).fetchone()
+                    if preference_migrated is None:
+                        current_engine = connection.execute(
+                            "SELECT value FROM app_settings WHERE key = 'inference_engine'"
+                        ).fetchone()
+                        legacy_engine = current_engine["value"] if current_engine else "diffusers"
+                        if legacy_engine in {"diffusers", "comfyui"}:
+                            connection.execute(
+                                """INSERT INTO app_settings (key, value) VALUES ('manual_inference_engine', ?)
+                                   ON CONFLICT(key) DO NOTHING""",
+                                (legacy_engine,),
+                            )
+                            connection.execute(
+                                "UPDATE app_settings SET value = 'automatic' WHERE key = 'inference_engine'"
+                            )
+                        connection.execute(
+                            "INSERT INTO app_settings (key, value) VALUES ('inference_engine_preference_v2', 'true')"
+                        )
                     connection.commit()
             settings = self.get_storage_settings()
             self.storage_dir = Path(settings["model_storage_directory"])
@@ -331,6 +351,21 @@ class ModelManager:
             raise ModelStorageError(f"Could not read inference engine setting: {error}") from error
         return row["value"] if row is not None else "diffusers"
 
+    def get_manual_inference_engine(self) -> str:
+        try:
+            with self._connect() as connection:
+                row = connection.execute(
+                    "SELECT value FROM app_settings WHERE key = 'manual_inference_engine'"
+                ).fetchone()
+                if row is None:
+                    row = connection.execute(
+                        "SELECT value FROM app_settings WHERE key = 'inference_engine'"
+                    ).fetchone()
+        except sqlite3.Error as error:
+            raise ModelStorageError(f"Could not read manual inference engine setting: {error}") from error
+        engine = row["value"] if row is not None else "diffusers"
+        return engine if engine in {"diffusers", "comfyui"} else "diffusers"
+
     def get_generation_preview_enabled(self) -> bool:
         try:
             with self._connect() as connection:
@@ -356,10 +391,16 @@ class ModelManager:
         return enabled
 
     def set_inference_engine(self, engine: str) -> str:
-        if engine not in {"diffusers", "comfyui"}:
-            raise ModelValidationError("Select Diffusers or ComfyUI as the inference engine.")
+        if engine not in {"automatic", "diffusers", "comfyui"}:
+            raise ModelValidationError("Select Automatic, Diffusers, or ComfyUI as the inference engine.")
         try:
             with self._connect() as connection:
+                if engine in {"diffusers", "comfyui"}:
+                    connection.execute(
+                        """INSERT INTO app_settings (key, value) VALUES ('manual_inference_engine', ?)
+                           ON CONFLICT(key) DO UPDATE SET value = excluded.value""",
+                        (engine,),
+                    )
                 connection.execute(
                     """
                     INSERT INTO app_settings (key, value) VALUES ('inference_engine', ?)

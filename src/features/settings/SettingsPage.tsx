@@ -123,7 +123,8 @@ interface ComfyUiInstallStatus {
 }
 
 interface EnginePreference {
-  engine: "diffusers" | "comfyui";
+  engine: "automatic" | "diffusers" | "comfyui";
+  manual_engine: "diffusers" | "comfyui";
   available_engines: string[];
   comfyui_installed: boolean;
   comfyui_version: string;
@@ -137,6 +138,81 @@ interface TemporaryFile {
   status: string;
   protected: boolean;
 }
+
+type SettingsTab = "General" | "Inference & Engines" | "Storage" | "Providers & System" | "Help & FAQ";
+
+interface HelpFaqItem {
+  category: string;
+  question: string;
+  steps: string[];
+}
+
+const HELP_FAQ_ITEMS: HelpFaqItem[] = [
+  {
+    category: "Prompts and LoRAs",
+    question: "Why does the image ignore part of my prompt?",
+    steps: [
+      "Positive Prompt describes what you want to see. Negative Prompt describes what you want to avoid.",
+      "Some combinations are intentional: asking for no clothes in Positive Prompt and placing clothing terms in Negative Prompt both point in the same direction.",
+      "A checkpoint or LoRA may strongly favor a learned look. Lower the LoRA strength, then compare with the LoRA disabled. Change one setting at a time.",
+      "Check the model page or its notes for a required trigger word. Prompts guide the model; they cannot guarantee an exact result.",
+    ],
+  },
+  {
+    category: "Image-to-Image",
+    question: "Why does Image-to-Image barely change my image?",
+    steps: [
+      "Increase Denoising strength in small increments. Lower values preserve the source more; higher values allow larger changes and may alter identity or composition.",
+      "For a small, local edit, use Inpainting and mask the area to change when available.",
+      "Try a prompt that names the desired change clearly, and avoid changing several unrelated details at once.",
+    ],
+  },
+  {
+    category: "Image-to-Image",
+    question: "Why does the character keep the same outfit?",
+    steps: [
+      "Character and style LoRAs can strongly reproduce the outfit they learned. Reduce their strength or temporarily disable them to compare.",
+      "Describe the new outfit in Positive Prompt and the old outfit in Negative Prompt.",
+      "For a clothing-only edit, use Inpainting and mask the clothing area when available. A standard Image-to-Image pass may change the whole image.",
+    ],
+  },
+  {
+    category: "Image size and quality",
+    question: "Why is the result cropped or the proportions look wrong?",
+    steps: [
+      "For Image-to-Image, choose Match input for Aspect ratio to preserve the source proportions.",
+      "If you select another aspect ratio, the image may be cropped to fit it. Choose a Long edge resolution that suits your available VRAM.",
+      "Change aspect ratio and resolution separately so you can identify which setting caused the difference.",
+    ],
+  },
+  {
+    category: "Performance",
+    question: "Why is GPU usage or VRAM usage low or inconsistent?",
+    steps: [
+      "Usage can fluctuate while the app loads a model, transfers data, decodes a preview, or saves a result.",
+      "On an 8 GB GPU, memory-saving options may offload work to system RAM. The app does not need to fill all VRAM to generate an image.",
+      "Check the Hardware panel and Runtime diagnostics. If generation is progressing and completes, a low momentary reading alone does not mean the GPU failed.",
+    ],
+  },
+  {
+    category: "Runtime and models",
+    question: "Why is the backend unavailable or a model will not load?",
+    steps: [
+      "Open Settings > Providers & System > Runtime diagnostics and review Runtime integrity, Python version, and Dependencies.",
+      "Open Settings > Inference & Engines to check whether the required runtime is installed. Automatic mode selects only supported routes; it does not add support for every model family.",
+      "Check Model Library for the model architecture and compatibility status. SD 1.5 support files are managed separately from model weights.",
+    ],
+  },
+  {
+    category: "Downloads",
+    question: "Why did a model download stop or fail verification?",
+    steps: [
+      "Open Downloads and use Resume if the entry is resumable.",
+      "If verification reports a checksum mismatch, cancel that entry and retry the download from the model page. Do not import an incomplete file.",
+      "Check that the temporary download folder has enough free space in Settings > Storage.",
+    ],
+  },
+];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -226,7 +302,8 @@ function isComfyUiInstallStatus(value: unknown): value is ComfyUiInstallStatus {
 function isEnginePreference(value: unknown): value is EnginePreference {
   return (
     isRecord(value) &&
-    ["diffusers", "comfyui"].includes(String(value.engine)) &&
+    ["automatic", "diffusers", "comfyui"].includes(String(value.engine)) &&
+    ["diffusers", "comfyui"].includes(String(value.manual_engine)) &&
     Array.isArray(value.available_engines) &&
     value.available_engines.every((engine) => typeof engine === "string") &&
     typeof value.comfyui_installed === "boolean" &&
@@ -369,6 +446,8 @@ export function SettingsPage({
 }) {
   const livePreviewEnabled = useGenerationSettingsStore((state) => state.livePreviewEnabled);
   const setLivePreviewEnabled = useGenerationSettingsStore((state) => state.setLivePreviewEnabled);
+  const generationAnimationEnabled = useGenerationSettingsStore((state) => state.generationAnimationEnabled);
+  const setGenerationAnimationEnabled = useGenerationSettingsStore((state) => state.setGenerationAnimationEnabled);
   const [livePreviewSaving, setLivePreviewSaving] = useState(false);
   const [settings, setSettings] = useState<StorageSettings | null>(null);
   const [preview, setPreview] = useState<MigrationPreview | null>(null);
@@ -400,6 +479,8 @@ export function SettingsPage({
   const [temporaryFiles, setTemporaryFiles] = useState<TemporaryFile[]>([]);
   const [selectedTemporaryFiles, setSelectedTemporaryFiles] = useState<string[]>([]);
   const [temporaryFilesLoading, setTemporaryFilesLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState<SettingsTab>("General");
+  const [faqSearch, setFaqSearch] = useState("");
 
   useEffect(() => {
     if (error) notify(error, "error");
@@ -895,42 +976,32 @@ export function SettingsPage({
       : migration?.status === "completed"
         ? 100
         : 0;
+  const normalizedFaqSearch = faqSearch.trim().toLowerCase();
+  const filteredFaqItems = HELP_FAQ_ITEMS.filter((item) =>
+    `${item.category} ${item.question} ${item.steps.join(" ")}`
+      .toLowerCase()
+      .includes(normalizedFaqSearch),
+  );
 
   return (
     <section className="settings-page" aria-label="Settings">
-      <section className="settings-panel" aria-labelledby="sd15-support-title">
+      {!backendReady && <div className="settings-message error">Connect the local backend to manage settings.</div>}
+      <nav className="settings-tabs" aria-label="Settings categories" role="tablist">{(["General", "Inference & Engines", "Storage", "Providers & System", "Help & FAQ"] as const).map((tab) => <button aria-controls={`settings-panel-${tab.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`} aria-selected={activeTab === tab} className={activeTab === tab ? "active" : ""} id={`settings-tab-${tab.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`} key={tab} onClick={() => setActiveTab(tab)} role="tab" type="button">{tab}</button>)}</nav>
+      <div className="settings-content">
+        <div id="settings-panel-general" aria-labelledby="settings-tab-general" hidden={activeTab !== "General"} role="tabpanel"><section className="settings-panel" aria-labelledby="generation-preview-title">
         <div className="settings-panel-heading">
-          <div><span>LOCAL INFERENCE</span><h2 id="sd15-support-title">SD 1.5 support files</h2></div>
-          <span>{backendReady ? "Managed locally" : "Backend unavailable"}</span>
+          <div><span>GENERATION</span><h2 id="generation-preview-title">Generation visuals</h2></div>
+          <span className={`settings-status-pill ${livePreviewEnabled ? "is-enabled" : "is-muted"}`}>{livePreviewEnabled ? "Enabled" : "Disabled"}</span>
         </div>
-        <p>Download the configuration and tokenizer files needed by SD 1.5 checkpoints. This does not download model weights.</p>
-        <button disabled={!backendReady} onClick={onOpenSD15ConfigSetup} type="button">Check or download support files</button>
-      </section>
-
-      {!backendReady && <div className="settings-message error">Connect the local backend to manage storage.</div>}
-
-      <nav className="settings-section-nav" aria-label="Settings sections">
-        <a href="#generation-preview-title"><strong>Generation</strong><span>Live preview</span></a>
-        <a href="#runtime-title"><strong>Runtime</strong><span>Diagnostics and provisioning</span></a>
-        <a href="#comfyui-runtime-title"><strong>ComfyUI</strong><span>Optional inference runtime</span></a>
-        <a href="#storage-title"><strong>Storage</strong><span>Folders and model migration</span></a>
-        <a href="#civitai-title"><strong>Provider access</strong><span>Civitai and authentication</span></a>
-      </nav>
-
-      <section className="settings-panel" aria-labelledby="generation-preview-title">
-        <div className="settings-panel-heading">
-          <div><span>GENERATION</span><h2 id="generation-preview-title">Live generation preview</h2></div>
-          <span>{livePreviewEnabled ? "Enabled" : "Disabled"}</span>
-        </div>
-        <p>Show intermediate images while a job is running. Turning this off skips preview decoding to keep generation focused on the final images.</p>
+        <p>Choose how active generation appears. Turning live previews off skips preview decoding; ambient animation is a visual-only effect.</p>
         <div className="settings-preview-control">
           <div>
-            <strong>{livePreviewEnabled ? "Show live previews" : "Live previews are off"}</strong>
+            <strong>Live generation preview</strong>
             <span>Completed results still appear in Generate and Gallery.</span>
           </div>
           <button
             aria-pressed={livePreviewEnabled}
-            className={`settings-preview-switch${livePreviewEnabled ? " enabled" : ""}`}
+            aria-label="Live generation preview" className={`settings-preview-switch${livePreviewEnabled ? " enabled" : ""}`}
             disabled={!backendReady || livePreviewSaving}
             onClick={() => void updateLivePreviewSetting(!livePreviewEnabled)}
             type="button"
@@ -939,114 +1010,26 @@ export function SettingsPage({
             {livePreviewSaving ? "Saving…" : livePreviewEnabled ? "On" : "Off"}
           </button>
         </div>
-      </section>
-
-      <section className="settings-panel" aria-labelledby="runtime-title">
-        <div className="settings-panel-heading">
-          <div><span>LOCAL RUNTIME</span><h2 id="runtime-title">Runtime diagnostics</h2></div>
-          <span>{runtimeDiagnostics?.status ?? "Checking..."}</span>
-        </div>
-        <div className="storage-setting-row">
-          <div className="storage-setting-info">
-            <strong>Managed runtime provisioning</strong>
-            <span>
-              {runtimeProvision?.message ?? "The managed runtime is not provisioned yet."}
-            </span>
-            {runtimeProvision && runtimeProvision.status !== "idle" && (
-              <>
-                <span>Phase · {runtimeProvision.phase} · {runtimeProvision.step}</span>
-                {runtimeProvision.totalBytes > 0 && (
-                  <span>
-                    Download · {formatBytes(runtimeProvision.downloadedBytes)} / {formatBytes(runtimeProvision.totalBytes)}
-                  </span>
-                )}
-                {runtimeProvision.availableDiskBytes !== null && (
-                  <span>
-                    Available disk · {formatBytes(runtimeProvision.availableDiskBytes)} · estimated need · {formatBytes(runtimeProvision.estimatedDiskBytes)}
-                  </span>
-                )}
-                {runtimeProvision.errorCode && (
-                  <span>Error · {runtimeProvision.errorCode}</span>
-                )}
-              </>
-            )}
+        <div className="settings-preview-control">
+          <div>
+            <strong>Ambient UI animation</strong>
+            <span>Disable floating particles and glow effects for a lighter visual experience.</span>
           </div>
-          {runtimeProvision?.status === "running" || runtimeProvision?.status === "cancelling" ? (
-            <button
-              disabled={runtimeProvision.status === "cancelling"}
-              onClick={() => void cancelRuntimeProvision()}
-              type="button"
-            >
-              Cancel
-            </button>
-          ) : (
-            <button onClick={() => void startRuntimeProvision()} type="button">
-              {runtimeProvision?.status === "failed" || runtimeProvision?.status === "interrupted"
-                ? "Retry runtime"
-                : "Install runtime"}
-            </button>
-          )}
+          <button
+            aria-pressed={generationAnimationEnabled}
+            aria-label="Ambient UI animation" className={`settings-preview-switch${generationAnimationEnabled ? " enabled" : ""}`}
+            onClick={() => setGenerationAnimationEnabled(!generationAnimationEnabled)}
+            type="button"
+          >
+            <span />
+            {generationAnimationEnabled ? "On" : "Off"}
+          </button>
         </div>
-        {runtimeDiagnostics && (
-          <div className="runtime-diagnostics">
-            <div className="storage-setting-row">
-              <div className="storage-setting-info">
-                <strong>Runtime integrity · {runtimeDiagnostics.runtime_integrity}</strong>
-                <span>Mode · {runtimeDiagnostics.mode}</span>
-                <span>Runtime ID · {runtimeDiagnostics.runtime_id ?? "Not installed"}</span>
-                <span>Manifest schema · {runtimeDiagnostics.manifest_schema_version ?? "Unavailable"}</span>
-              </div>
-            </div>
-            <div className="storage-setting-row">
-              <div className="storage-setting-info">
-                <strong>Python · {runtimeDiagnostics.python.version ?? "Unavailable"}</strong>
-                <code>{runtimeDiagnostics.python.executable ?? "Not found"}</code>
-                <span>Architecture · {runtimeDiagnostics.python.architecture ?? "Unavailable"} · {runtimeDiagnostics.python.bits}-bit</span>
-                <span>Dependencies · {runtimeDiagnostics.dependencies.status}</span>
-                {(runtimeDiagnostics.dependencies.missing.length > 0 ||
-                  Object.keys(runtimeDiagnostics.dependencies.mismatched).length > 0) && (
-                  <span>
-                    Dependency issues · {[
-                      ...runtimeDiagnostics.dependencies.missing,
-                      ...Object.keys(runtimeDiagnostics.dependencies.mismatched),
-                    ].join(", ")}
-                  </span>
-                )}
-              </div>
-            </div>
-            <div className="storage-setting-row">
-              <div className="storage-setting-info">
-                <strong>PyTorch · {runtimeDiagnostics.pytorch.version ?? "Unavailable"}</strong>
-                <span>CUDA build · {runtimeDiagnostics.pytorch.cuda_version ?? "CPU-only"}</span>
-                <span>GPU · {runtimeDiagnostics.gpu.devices.map((device) => device.name).join(", ") || "Not detected"}</span>
-                <span>NVIDIA driver · {runtimeDiagnostics.gpu.driver_version ?? "Unavailable"}</span>
-                <span>
-                  CUDA initialization · {runtimeDiagnostics.cuda.initialization} · allocation test · {runtimeDiagnostics.cuda.allocation_test}
-                </span>
-                <span>
-                  VRAM available · {formatBytes(runtimeDiagnostics.gpu.available_vram_bytes)} / {formatBytes(runtimeDiagnostics.gpu.total_vram_bytes)}
-                </span>
-                <span>CUDA-reported free VRAM · {formatBytes(runtimeDiagnostics.cuda.available_vram_bytes)}</span>
-                <span>
-                  System memory available · {formatBytes(runtimeDiagnostics.system_memory.available_bytes)} / {formatBytes(runtimeDiagnostics.system_memory.total_bytes)}
-                </span>
-              </div>
-            </div>
-            {runtimeDiagnostics.errors.length > 0 && (
-              <div className="settings-warning" role="status">
-                {runtimeDiagnostics.errors.map((diagnostic) => (
-                  <div key={diagnostic.code}>{diagnostic.message}</div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </section>
-
-      <section className="settings-panel" aria-labelledby="comfyui-runtime-title">
+      </section></div>
+        <div id="settings-panel-inference-engines" aria-labelledby="settings-tab-inference-engines" hidden={activeTab !== "Inference & Engines"} role="tabpanel"><section className="settings-panel" aria-labelledby="comfyui-runtime-title">
         <div className="settings-panel-heading">
           <div><span>OPTIONAL INFERENCE ENGINE</span><h2 id="comfyui-runtime-title">ComfyUI runtime</h2></div>
-          <span>{comfyUiInstall?.status ?? "Checking..."}</span>
+          <span className={`settings-status-pill ${comfyUiInstall?.status === "installed" ? "is-enabled" : "is-muted"}`}>{comfyUiInstall?.status === "installed" ? "Installed" : comfyUiInstall?.status ?? "Checking..."}</span>
         </div>
         <p className="settings-explanation">
           Install the NVIDIA portable runtime separately from Diffusers. It uses the same registered model files; checkpoints are not copied. The download is about {formatBytes(comfyUiInstall?.totalBytes ?? 2_049_102_226)} and installation needs approximately {formatBytes(comfyUiInstall?.estimatedDiskBytes ?? 8 * 1024 * 1024 * 1024)} of free space.
@@ -1058,7 +1041,7 @@ export function SettingsPage({
             {comfyUiInstall?.availableDiskBytes !== null && comfyUiInstall?.availableDiskBytes !== undefined && (
               <span>Available space · {formatBytes(comfyUiInstall.availableDiskBytes)}</span>
             )}
-            {comfyUiInstall?.installedPath && <code>{comfyUiInstall.installedPath}</code>}
+            {comfyUiInstall?.installedPath && <details><summary>View install location</summary><code>{comfyUiInstall.installedPath}</code></details>}
             {comfyUiInstall && ["running", "cancelling"].includes(comfyUiInstall.status) && (
               <>
                 <span>Phase · {comfyUiInstall.phase}</span>
@@ -1078,114 +1061,32 @@ export function SettingsPage({
           )}
         </div>
         <div className="engine-preference">
-          <div className="settings-panel-heading">
-            <div><span>DEFAULT FOR NEW GENERATIONS</span><h3>Inference engine</h3></div>
-            <span>{enginePreference?.engine === "comfyui" ? "ComfyUI" : "Diffusers"}</span>
-          </div>
-          <p className="settings-explanation">The same supported SD 1.5 and SDXL checkpoint files can be used with either engine. Model files are shared and are not duplicated.</p>
-          <div className="engine-preference-options">
-            <button
-              className={enginePreference?.engine === "diffusers" ? "selected" : ""}
-              disabled={!enginePreference || enginePreferenceSaving || !backendReady}
-              onClick={() => void updateEnginePreference("diffusers")}
-              type="button"
-            >
-              <strong>Diffusers</strong><span>Default engine, uses the current managed Python runtime.</span>
-            </button>
-            <button
-              className={enginePreference?.engine === "comfyui" ? "selected" : ""}
-              disabled={!enginePreference?.comfyui_installed || enginePreferenceSaving || !backendReady}
-              onClick={() => void updateEnginePreference("comfyui")}
-              type="button"
-            >
-              <strong>ComfyUI</strong><span>{enginePreference?.comfyui_installed ? "Optional workflow engine, starts locally when needed." : "Install the optional runtime above to enable this engine."}</span>
-            </button>
-          </div>
+          <div className="settings-panel-heading"><div><span>ROUTING</span><h3>Inference engine</h3></div><span className={`settings-status-pill ${enginePreference?.engine === "automatic" ? "is-enabled" : "is-muted"}`}>{enginePreference?.engine === "automatic" ? "Automatic" : "Manual"}</span></div>
+          <p className="settings-explanation">Automatic routing uses Diffusers for SDXL and ComfyUI for SD 1.5 when installed; otherwise it uses Diffusers. Textual inversion uses Diffusers.</p>
+          <div className="settings-preview-control"><div><strong>Auto-select inference engine</strong><span>Choose the best available engine for the loaded model.</span></div><button aria-label="Auto-select inference engine" aria-pressed={enginePreference?.engine === "automatic"} className={`settings-preview-switch${enginePreference?.engine === "automatic" ? " enabled" : ""}`} disabled={!enginePreference || enginePreferenceSaving || !backendReady} onClick={() => void updateEnginePreference(enginePreference?.engine === "automatic" ? (enginePreference.manual_engine === "comfyui" && enginePreference.comfyui_installed ? "comfyui" : "diffusers") : "automatic")} type="button"><span />{enginePreferenceSaving ? "Saving..." : enginePreference?.engine === "automatic" ? "On" : "Off"}</button></div>
+          {enginePreference?.engine === "automatic" ? <div className="active-engine-status"><span className="settings-status-pill is-enabled">Active Mode: Automatic (Smart Routing)</span></div> : <div className="engine-preference-options"><button className={enginePreference?.manual_engine === "diffusers" ? "selected" : ""} disabled={!enginePreference || enginePreferenceSaving || !backendReady} onClick={() => void updateEnginePreference("diffusers")} type="button"><strong>Diffusers</strong><span>Uses the managed Python runtime.</span></button><button className={enginePreference?.manual_engine === "comfyui" ? "selected" : ""} disabled={!enginePreference?.comfyui_installed || enginePreferenceSaving || !backendReady} onClick={() => void updateEnginePreference("comfyui")} type="button"><strong>ComfyUI</strong><span>{enginePreference?.comfyui_installed ? "Optional local workflow engine." : "Install ComfyUI above to enable this choice."}</span></button></div>}
         </div>
-      </section>
-
-      <section className="settings-panel" aria-labelledby="civitai-title">
-        <div className="settings-panel-heading">
-          <div><span>MODEL HUB</span><h2 id="civitai-title">Civitai authentication</h2></div>
-          <span>{civitaiStatus?.configured ? "Configured" : "Not configured"}</span>
-        </div>
-        <p className="settings-explanation">
-          This is not a Fisalimage account sign-in. A saved Civitai key is reused from Windows Credential Manager for authenticated Civitai requests. Choose Clear to remove it.
-        </p>
-        <div className="storage-setting-row">
-          <div className="storage-setting-info">
-            <strong>API key</strong>
-            <span>
-              {civitaiStatus?.masked
-                ? `${civitaiStatus.source === "environment" ? "Environment key" : "Saved key"} · ${civitaiStatus.masked}`
-                : "No key configured"}
-            </span>
-            {civitaiStatus?.source === "environment" && (
-              <span>Environment key is a fallback when no Windows Credential Manager key is saved; clearing it applies until the app restarts.</span>
-            )}
-          </div>
-          <input
-            aria-label="Civitai API key"
-            autoComplete="off"
-            onChange={(event) => setCivitaiKey(event.currentTarget.value)}
-            placeholder="Enter API key"
-            type="password"
-            value={civitaiKey}
-          />
-          <button
-            disabled={!civitaiKey.trim()}
-            onClick={() => void saveCivitaiKey()}
-            type="button"
-          >
-            Save
-          </button>
-          <button
-            disabled={!civitaiStatus?.configured}
-            onClick={() => void clearCivitaiKey()}
-            type="button"
-          >
-            Clear
-          </button>
-        </div>
-        <div className="storage-setting-row">
-          <div className="storage-setting-info">
-            <strong>Authenticated connection</strong>
-            <span>
-              {civitaiConnection
-                ? `${civitaiConnection.message}${civitaiConnection.username ? ` · ${civitaiConnection.username}` : ""}`
-                : "Test the API key against Civitai /me"}
-            </span>
-          </div>
-          <button
-            disabled={!civitaiStatus?.configured}
-            onClick={() => void testCivitaiConnection()}
-            type="button"
-          >
-            Test connection
-          </button>
-        </div>
-      </section>
-
-      <section className="settings-panel" aria-labelledby="storage-title">
+      </section><section className="settings-panel" aria-labelledby="sd15-support-title"><div className="settings-panel-heading"><div><span>LOCAL INFERENCE</span><h2 id="sd15-support-title">SD 1.5 support files</h2></div><span className={`settings-status-pill ${backendReady ? "is-enabled" : "is-muted"}`}>{backendReady ? "Managed locally" : "Unavailable"}</span></div><p>Configuration and tokenizer files required by SD 1.5 checkpoints. This does not download model weights.</p><button disabled={!backendReady} onClick={onOpenSD15ConfigSetup} type="button">Check / Download Support Files</button></section></div>
+        <div id="settings-panel-storage" aria-labelledby="settings-tab-storage" hidden={activeTab !== "Storage"} role="tabpanel"><section className="settings-panel" aria-labelledby="storage-title">
         <div className="settings-panel-heading">
           <div><span>FILESYSTEM</span><h2 id="storage-title">Model storage</h2></div>
-          <span>{loading ? "Loading..." : "Settings are saved locally"}</span>
+          <span className="settings-status-pill is-enabled">{loading ? "Loading..." : "Managed locally"}</span>
         </div>
         <p className="settings-explanation">
           Changing a directory affects new imports/downloads only. Existing model paths remain valid until you explicitly migrate them.
         </p>
 
         <div className="storage-setting-row">
-          <div className="storage-setting-icon">◈</div>
+          <div className="storage-setting-icon">▣</div>
           <div className="storage-setting-info">
             <strong>Model Storage Directory</strong>
             <code>{settings?.model_storage_directory ?? "Unavailable"}</code>
             <span>Available space · {formatBytes(settings?.model_storage_free_bytes ?? null)}</span>
           </div>
-          <button disabled={!backendReady || saving} onClick={() => void updateDirectory("model_storage_directory")} type="button">Choose folder</button>
+          <button disabled={!backendReady || saving} onClick={() => void updateDirectory("model_storage_directory")} type="button">Change folder</button>
         </div>
         <div className="storage-setting-row">
-          <div className="storage-setting-icon">⇩</div>
+          <div className="storage-setting-icon">↓</div>
           <div className="storage-setting-info">
             <strong>Temporary Download Directory</strong>
             <code>{settings?.temporary_download_directory ?? "Unavailable"}</code>
@@ -1221,12 +1122,10 @@ export function SettingsPage({
             Downloads stay disabled until you explicitly choose a temporary folder. This prevents large files from silently staging on the system drive.
           </div>
         )}
-      </section>
-
-      <section className="settings-panel migration-panel" aria-labelledby="migration-title">
+      </section><details className="settings-migration-disclosure"><summary>Advanced: Migrate existing models</summary><section className="settings-panel migration-panel" aria-labelledby="migration-title">
         <div className="settings-panel-heading">
           <div><span>EXPLICIT COPY · ORIGINALS PRESERVED</span><h2 id="migration-title">Migrate existing models</h2></div>
-          <span>Optional</span>
+          <span className="settings-status-pill is-muted">Optional</span>
         </div>
         <p className="settings-explanation">
           Preview total size and destination space first. Files are copied in chunks and verified before the database paths change. Original files remain in place.
@@ -1258,16 +1157,95 @@ export function SettingsPage({
             <span>{formatBytes(migration.copied_bytes)} / {formatBytes(migration.total_size_bytes)}</span>
           </div>
         )}
-      </section>
-
-      <section className="settings-panel provider-settings">
+      </section></details></div>
+        <div id="settings-panel-providers-system" aria-labelledby="settings-tab-providers-system" hidden={activeTab !== "Providers & System"} role="tabpanel"><section className="settings-panel" aria-labelledby="civitai-title">
+        <div className="settings-panel-heading">
+          <div><span>MODEL HUB</span><h2 id="civitai-title">Civitai authentication</h2></div>
+          <span className={`settings-status-pill ${civitaiStatus?.configured ? "is-enabled" : "is-muted"}`}>{civitaiStatus === null ? "Checking..." : civitaiStatus.configured ? "Connected" : "Not connected"}</span>
+        </div>
+        <p className="settings-explanation">
+          Save a Civitai key to access account restricted models. The key stays in Windows Credential Manager.
+        </p>
+        {civitaiStatus === null ? (
+          <div className="civitai-auth-card"><div className="storage-setting-info"><strong>Checking saved connection</strong><span>Loading authentication status from the local backend.</span></div></div>
+        ) : civitaiStatus.configured ? (
+          <div className="civitai-auth-card">
+            <div className="storage-setting-info">
+              <strong>{civitaiStatus.source === "environment" ? "Connected with environment key" : "Connected to Civitai"}</strong>
+              <span>{civitaiStatus.source === "environment" ? "This key is supplied by the launcher and must be removed from its environment to sign out." : `Saved key · ${civitaiStatus.masked ?? "••••••"}`}</span>
+            </div>
+            {civitaiStatus.source !== "environment" && (
+              <button className="settings-secondary-button" onClick={() => void clearCivitaiKey()} type="button">Log out</button>
+            )}
+          </div>
+        ) : (
+          <div className="civitai-key-form">
+            <label htmlFor="civitai-key-input">API key</label>
+            <div>
+              <input
+                id="civitai-key-input"
+                autoComplete="off"
+                onChange={(event) => setCivitaiKey(event.currentTarget.value)}
+                placeholder="Paste your Civitai API key"
+                type="password"
+                value={civitaiKey}
+              />
+              <button disabled={!civitaiKey.trim()} onClick={() => void saveCivitaiKey()} type="button">Connect</button>
+            </div>
+          </div>
+        )}
+        <div className="storage-setting-row civitai-connection-row">
+          <div className="storage-setting-info">
+            <strong>Authenticated connection</strong>
+            <span>
+              {civitaiConnection
+                ? `${civitaiConnection.message}${civitaiConnection.username ? ` · ${civitaiConnection.username}` : ""}`
+                : "Test the API key against Civitai /me"}
+            </span>
+          </div>
+          <button
+            disabled={!civitaiStatus?.configured}
+            onClick={() => void testCivitaiConnection()}
+            type="button"
+          >
+            Test connection
+          </button>
+        </div>
+      </section><section className="settings-panel" aria-labelledby="runtime-title"><div className="settings-panel-heading"><div><span>LOCAL RUNTIME</span><h2 id="runtime-title">Runtime diagnostics</h2></div><span className={`settings-status-pill ${runtimeDiagnostics?.status === "healthy" ? "is-enabled" : "is-muted"}`}>{runtimeDiagnostics?.status ?? "Checking..."}</span></div>
+        <div className="storage-setting-row runtime-provision-row"><div className="storage-setting-info"><strong>Managed runtime provisioning</strong><span>{runtimeProvision?.message ?? "The managed runtime is not provisioned yet."}</span></div>{runtimeProvision?.status === "running" || runtimeProvision?.status === "cancelling" ? <button disabled={runtimeProvision.status === "cancelling"} onClick={() => void cancelRuntimeProvision()} type="button">Cancel</button> : <button onClick={() => void startRuntimeProvision()} type="button">{runtimeProvision?.status === "failed" || runtimeProvision?.status === "interrupted" ? "Retry runtime" : "Install runtime"}</button>}</div>
+        {runtimeProvision && runtimeProvision.status !== "idle" && <div className="runtime-job-summary"><span>{runtimeProvision.phase} - {runtimeProvision.step}</span>{runtimeProvision.totalBytes > 0 && <span>Download: {formatBytes(runtimeProvision.downloadedBytes)} / {formatBytes(runtimeProvision.totalBytes)}</span>}{runtimeProvision.availableDiskBytes !== null && <span>Available disk: {formatBytes(runtimeProvision.availableDiskBytes)}; estimated need: {formatBytes(runtimeProvision.estimatedDiskBytes)}</span>}{runtimeProvision.errorCode && <span>Error: {runtimeProvision.errorCode}</span>}</div>}
+        {runtimeDiagnostics && <><div className="runtime-metric-grid"><div className="runtime-metric"><span>Runtime integrity</span><strong>{runtimeDiagnostics.runtime_integrity}</strong><small>{runtimeDiagnostics.mode} mode</small></div><div className="runtime-metric"><span>Python version</span><strong>{runtimeDiagnostics.python.version ?? "Unavailable"}</strong><small>{runtimeDiagnostics.python.architecture ?? "Unknown"} - {runtimeDiagnostics.python.bits}-bit</small></div><div className="runtime-metric"><span>Dependencies</span><strong>{runtimeDiagnostics.dependencies.status}</strong><small>{runtimeDiagnostics.dependencies.missing.length + Object.keys(runtimeDiagnostics.dependencies.mismatched).length} issues</small></div></div>
+        <details className="runtime-technical-details"><summary>View Technical Details</summary><div className="runtime-technical-grid"><div><span>Runtime ID</span><code>{runtimeDiagnostics.runtime_id ?? "Not installed"}</code></div><div><span>Manifest schema</span><code>{runtimeDiagnostics.manifest_schema_version ?? "Unavailable"}</code></div><div><span>Python executable</span><code>{runtimeDiagnostics.python.executable ?? "Not found"}</code></div><div><span>Dependencies missing</span><code>{runtimeDiagnostics.dependencies.missing.join(", ") || "None"}</code></div><div><span>Dependencies mismatched</span><code>{Object.entries(runtimeDiagnostics.dependencies.mismatched).map(([name, version]) => `${name}: ${version}`).join(", ") || "None"}</code></div><div><span>PyTorch / CUDA</span><code>{runtimeDiagnostics.pytorch.version ?? "Unavailable"} / {runtimeDiagnostics.pytorch.cuda_version ?? "CPU-only"}</code></div><div><span>GPU / driver</span><code>{runtimeDiagnostics.gpu.devices.map((device) => device.name).join(", ") || "Not detected"} / {runtimeDiagnostics.gpu.driver_version ?? "Unavailable"}</code></div><div><span>CUDA status</span><code>{runtimeDiagnostics.cuda.initialization}; allocation {runtimeDiagnostics.cuda.allocation_test}</code></div><div><span>VRAM</span><code>{formatBytes(runtimeDiagnostics.gpu.available_vram_bytes)} free / {formatBytes(runtimeDiagnostics.gpu.total_vram_bytes)}</code></div><div><span>System memory</span><code>{formatBytes(runtimeDiagnostics.system_memory.available_bytes)} free / {formatBytes(runtimeDiagnostics.system_memory.total_bytes)}</code></div></div>{runtimeDiagnostics.errors.length > 0 && <div className="settings-warning" role="status">{runtimeDiagnostics.errors.map((diagnostic) => <div key={diagnostic.code}>{diagnostic.message}</div>)}</div>}</details></>}</section><section className="settings-panel provider-settings">
         <div className="settings-panel-heading">
           <div><span>PROVIDER ACCESS</span><h2>Optional authentication</h2></div>
         </div>
         <p>
           Public provider listings work without credentials. For gated Hugging Face files or Civitai access that requires a key, set <code>HF_TOKEN</code> or <code>CIVITAI_API_KEY</code> in the environment before launching the desktop app. Tokens are not stored by FisaImage.
         </p>
-      </section>
+      </section></div>
+        <div id="settings-panel-help-faq" aria-labelledby="settings-tab-help-faq" hidden={activeTab !== "Help & FAQ"} role="tabpanel">
+          <section className="settings-panel help-faq-panel" aria-labelledby="help-faq-title">
+            <div className="settings-panel-heading">
+              <div><span>QUICK TROUBLESHOOTING</span><h2 id="help-faq-title">Help &amp; FAQ</h2></div>
+              <span className="settings-status-pill is-muted">{filteredFaqItems.length} topics</span>
+            </div>
+            <p>Find a common issue and try these checks before changing your setup.</p>
+            <label className="help-faq-search">
+              <span className="sr-only">Search help topics</span>
+              <input onChange={(event) => setFaqSearch(event.currentTarget.value)} placeholder="Search prompts, models, GPU, downloads..." type="search" value={faqSearch} />
+            </label>
+            <div className="help-faq-list">
+              {filteredFaqItems.map((item) => (
+                <details className="help-faq-item" key={item.question}>
+                  <summary><span className="help-faq-category">{item.category}</span><strong>{item.question}</strong></summary>
+                  <ol>{item.steps.map((step) => <li key={step}>{step}</li>)}</ol>
+                </details>
+              ))}
+              {filteredFaqItems.length === 0 && <p className="help-faq-empty">No matching help topics. Try a shorter search.</p>}
+            </div>
+          </section>
+        </div>
+      </div>
     </section>
   );
 }

@@ -43,6 +43,19 @@ class ProgressCallback(Protocol):
     def __call__(self, step: int, total_steps: int) -> None: ...
 
 
+def _get_preview_callback(
+    progress: ProgressCallback,
+) -> Callable[[int, Image.Image], None] | None:
+    candidate = getattr(progress, "on_preview", None)
+    if not callable(candidate):
+        return None
+
+    def publish_preview(step: int, preview: Image.Image) -> None:
+        candidate(step, preview)
+
+    return publish_preview
+
+
 def _decode_latent_preview(pipeline: Any, latents: Any, torch: Any) -> Image.Image:
     vae = pipeline.vae
     vae_dtype = vae.dtype
@@ -623,6 +636,8 @@ class StableDiffusion15Engine:
                     pipeline = self._get_i2i_pipeline(Path(model.file_path))
                 else:
                     pipeline = self._get_pipeline(Path(model.file_path))
+                if pipeline is None:
+                    raise InferenceUnavailableError("The inference pipeline could not be initialized.")
                 self._apply_vae(pipeline, vae)
                 self._apply_embeddings(pipeline, embeddings)
                 if self._active_lora_adapters:
@@ -683,7 +698,7 @@ class StableDiffusion15Engine:
                 generator = torch.Generator(device="cuda").manual_seed(request.seed)
                 preview_interval = max(1, (request.steps + 5) // 6)
                 preview_enabled = True
-                preview_callback = getattr(progress, "on_preview", None)
+                preview_callback = _get_preview_callback(progress)
 
                 def on_step_end(
                     _pipeline: Any,
@@ -696,7 +711,7 @@ class StableDiffusion15Engine:
                         raise GenerationCancelled("Generation was cancelled.")
                     step = step_index + 1
                     preview = None
-                    if callable(preview_callback) and preview_enabled and (
+                    if preview_callback is not None and preview_enabled and (
                         step == 1
                         or step % preview_interval == 0
                         or step == request.steps
@@ -717,7 +732,8 @@ class StableDiffusion15Engine:
                             )
                     if preview is not None:
                         try:
-                            preview_callback(step, preview)
+                            if preview_callback is not None:
+                                preview_callback(step, preview)
                         except Exception as error:
                             logger.warning("Could not publish live generation preview: %s", error)
                         finally:
@@ -836,10 +852,33 @@ class ArchitectureInferenceEngine:
         self._active_architecture: str | None = None
         self._active_engine = "diffusers"
 
-    def _selected_engine(self) -> str:
+    def _selected_engine(self, model: ModelRecord | None = None) -> str:
         if self.model_manager is None:
             return "diffusers"
-        return self.model_manager.get_inference_engine()
+        preference = self.model_manager.get_inference_engine()
+        if preference != "automatic":
+            return preference
+        # Automatic routing favors Diffusers for SDXL and uses the optional
+        # ComfyUI runtime for SD 1.5 when it is installed.
+        if model is not None and model.architecture == "Stable Diffusion 1.5":
+            comfyui = self._get_comfyui_engine()
+            try:
+                comfyui._find_runtime()
+            except InferenceUnavailableError:
+                return "diffusers"
+            return "comfyui"
+        return "diffusers"
+
+    def _get_comfyui_engine(self) -> Any:
+        if self.model_manager is None:
+            raise InferenceUnavailableError(
+                "ComfyUI requires the local model manager to be initialized."
+            )
+        if self.comfyui is None:
+            from app.generation.comfyui_engine import ComfyUIEngine
+
+            self.comfyui = ComfyUIEngine(self.model_manager)
+        return self.comfyui
 
     def system_info(self) -> dict[str, Any]:
         if self._active_architecture == "Stable Diffusion XL":
@@ -852,14 +891,11 @@ class ArchitectureInferenceEngine:
         return self.sd15.vae_runtime()
 
     def load_model(self, model: ModelRecord) -> None:
-        if self._selected_engine() == "comfyui":
-            if self.comfyui is None:
-                from app.generation.comfyui_engine import ComfyUIEngine
-
-                self.comfyui = ComfyUIEngine(self.model_manager)
+        if self._selected_engine(model) == "comfyui":
+            comfyui = self._get_comfyui_engine()
             self.sd15.unload_model()
             self.sdxl.unload_model()
-            self.comfyui.load_model(model)
+            comfyui.load_model(model)
             self._active_architecture = model.architecture
             self._active_engine = "comfyui"
             return
@@ -906,16 +942,13 @@ class ArchitectureInferenceEngine:
         input_mask: dict[str, Any] | None = None,
         denoising_strength: float = 0.55,
     ) -> Image.Image:
-        if self._selected_engine() == "comfyui":
-            if self.comfyui is None:
-                from app.generation.comfyui_engine import ComfyUIEngine
-
-                self.comfyui = ComfyUIEngine(self.model_manager)
+        if self._selected_engine(model) == "comfyui":
+            comfyui = self._get_comfyui_engine()
             if embeddings:
                 logger.info(
                     "Routing generation through Diffusers because ComfyUI textual-inversion support is not configured."
                 )
-                self.comfyui.unload_model()
+                comfyui.unload_model()
                 self._active_engine = "diffusers"
                 if model.architecture == "Stable Diffusion XL":
                     self.sdxl.load_model(model)
@@ -940,7 +973,7 @@ class ArchitectureInferenceEngine:
                 )
             self._active_architecture = model.architecture
             self._active_engine = "comfyui"
-            return self.comfyui.generate(
+            return comfyui.generate(
                 model,
                 request,
                 progress,
@@ -1412,6 +1445,8 @@ class StableDiffusionXLEngine:
                         Path(model.file_path),
                         request.memory_profile,
                     )
+                if pipeline is None:
+                    raise InferenceUnavailableError("The inference pipeline could not be initialized.")
                 self._apply_vae(pipeline, vae)
                 if self._active_lora_adapters:
                     pipeline.unload_lora_weights()
@@ -1455,7 +1490,7 @@ class StableDiffusionXLEngine:
                 generator = torch.Generator(device="cuda").manual_seed(request.seed)
                 preview_interval = max(1, (request.steps + 5) // 6)
                 preview_enabled = True
-                preview_callback = getattr(progress, "on_preview", None)
+                preview_callback = _get_preview_callback(progress)
 
                 def on_step_end(
                     _pipeline: Any,
@@ -1468,7 +1503,7 @@ class StableDiffusionXLEngine:
                         raise GenerationCancelled("Generation was cancelled.")
                     step = step_index + 1
                     preview = None
-                    if callable(preview_callback) and preview_enabled and (
+                    if preview_callback is not None and preview_enabled and (
                         step == 1
                         or step % preview_interval == 0
                         or step == request.steps
@@ -1489,7 +1524,8 @@ class StableDiffusionXLEngine:
                             )
                     if preview is not None:
                         try:
-                            preview_callback(step, preview)
+                            if preview_callback is not None:
+                                preview_callback(step, preview)
                         except Exception as error:
                             logger.warning("Could not publish live generation preview: %s", error)
                         finally:

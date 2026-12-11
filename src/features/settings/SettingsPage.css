@@ -2,6 +2,91 @@
   color: #e4e1e9;
 }
 
+.settings-tabs {
+  display: flex;
+  gap: clamp(18px, 3vw, 34px);
+  margin: 0 0 20px;
+  border-bottom: 1px solid #302b3a;
+}
+
+.settings-tabs button {
+  min-height: 44px;
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #9994a5;
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.settings-tabs button:hover { color: #e5dfff; }
+.settings-tabs button.active { border-bottom-color: #7c3aed; color: #e7ddff; }
+.settings-tabs button:focus-visible { outline: 2px solid #8b5cf6; outline-offset: 2px; }
+
+.settings-content {
+  width: min(100%, 880px);
+  margin-inline: auto;
+}
+
+.settings-content [role="tabpanel"][hidden] { display: none; }
+
+.help-faq-panel > p { margin-bottom: 12px; }
+.help-faq-search { display: block; margin: 0 0 12px; }
+.help-faq-search input {
+  width: 100%;
+  min-height: 38px;
+  padding: 0 11px;
+  border: 1px solid #363341;
+  border-radius: 7px;
+  background: #111016;
+  color: #e4e1e9;
+  font: inherit;
+  font-size: 10px;
+}
+.help-faq-search input:focus-visible { border-color: #7c3aed; outline: 2px solid #7c3aed55; }
+.help-faq-list { display: grid; gap: 8px; }
+.help-faq-item { overflow: hidden; border: 1px solid #302b3a; border-radius: 8px; background: #17151c; }
+.help-faq-item summary { display: flex; align-items: center; gap: 10px; padding: 12px; cursor: pointer; }
+.help-faq-item summary strong { color: #ded9ea; font-size: 10px; font-weight: 600; }
+.help-faq-category { flex: 0 0 auto; padding: 4px 7px; border: 1px solid #403653; border-radius: 999px; color: #b9a3ed; font-size: 8px; }
+.help-faq-item ol { display: grid; gap: 8px; margin: 0; padding: 0 16px 14px 38px; color: #a29cac; font-size: 10px; line-height: 1.6; }
+.help-faq-item li { padding-left: 2px; }
+.help-faq-empty { padding: 10px 12px; color: #9994a5; font-size: 10px; }
+
+.settings-status-pill {
+  display: inline-flex;
+  min-height: 22px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 9px;
+  border: 1px solid #403653;
+  border-radius: 999px;
+  background: #1b1723;
+  color: #c3b2ed;
+  font-size: 9px;
+  font-weight: 650;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.settings-status-pill::before {
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #9874e8;
+  content: "";
+}
+
+.settings-status-pill.is-enabled { border-color: #3d3555; background: #1c1926; color: #d4c7ff; }
+.settings-status-pill.is-enabled::before { background: #a98aff; box-shadow: 0 0 8px rgb(169 138 255 / 50%); }
+.settings-status-pill.is-muted { border-color: #34313b; background: #17161b; color: #a19cab; }
+.settings-status-pill.is-muted::before { background: #77727f; box-shadow: none; }
+
 .settings-heading {
   margin-bottom: 25px;
 }
@@ -47,10 +132,7 @@
   letter-spacing: -0.5px;
 }
 
-.settings-panel-heading > span {
-  color: #7f7b87;
-  font-size: 9px;
-}
+.settings-panel-heading > span:not(.settings-status-pill) { color: #7f7b87; font-size: 9px; }
 
 .settings-preview-control {
   display: flex;
@@ -126,10 +208,14 @@
 .storage-setting-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
+  align-items: center;
   gap: 12px;
   padding: 13px 0;
   border-top: 1px solid #2a282f;
+}
+
+.storage-setting-row:has(.storage-setting-icon) {
+  grid-template-columns: 36px minmax(0, 1fr) auto;
 }
 
 .storage-setting-icon {
@@ -149,6 +235,51 @@
   min-width: 0;
   gap: 7px;
 }
+
+.storage-setting-info code { overflow-wrap: anywhere; }
+.storage-setting-row > button { justify-self: end; min-width: 118px; }
+
+.civitai-auth-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 14px;
+  border: 1px solid #353044;
+  border-radius: 8px;
+  background: #17151e;
+}
+.civitai-auth-card .storage-setting-info { gap: 5px; }
+.civitai-auth-card .storage-setting-info strong,
+.civitai-key-form > label { color: #ded9ea; font-size: 10px; }
+.civitai-auth-card .storage-setting-info span { color: #9691a2; font-size: 9px; }
+.settings-secondary-button,
+.civitai-key-form button {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid #51466a;
+  border-radius: 7px;
+  background: #211c2c;
+  color: #d8ceff;
+  cursor: pointer;
+  font-size: 10px;
+}
+.civitai-key-form { display: grid; gap: 8px; }
+.civitai-key-form > div { display: flex; gap: 9px; }
+.civitai-key-form input {
+  min-width: 0;
+  min-height: 38px;
+  flex: 1;
+  padding: 0 11px;
+  border: 1px solid #363341;
+  border-radius: 7px;
+  background: #111016;
+  color: #e4e0ed;
+  font: inherit;
+  font-size: 10px;
+}
+.civitai-key-form button:disabled { cursor: not-allowed; opacity: .5; }
+.civitai-connection-row { grid-template-columns: minmax(0, 1fr) auto; margin-top: 12px; }
 
 .temporary-files-heading {
   display: flex;
@@ -224,14 +355,20 @@
   overflow-wrap: anywhere;
 }
 
-.runtime-diagnostics .storage-setting-row {
-  grid-template-columns: minmax(0, 1fr);
-  padding: 15px 0;
-}
-
-.runtime-diagnostics .storage-setting-info {
-  gap: 8px;
-}
+.runtime-metric-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 15px; }
+.runtime-metric { display: grid; min-width: 0; gap: 6px; padding: 12px; border: 1px solid #302b3a; border-radius: 8px; background: #17151d; }
+.runtime-metric > span, .runtime-technical-grid > div > span { color: #9690a2; font-size: 9px; }
+.runtime-metric strong { overflow-wrap: anywhere; color: #e1dbed; font-size: 11px; }
+.runtime-metric small { color: #86818e; font-size: 9px; }
+.runtime-job-summary { display: flex; flex-wrap: wrap; gap: 7px 14px; padding: 0 0 12px; color: #938da0; font-size: 9px; }
+.runtime-technical-details, .settings-migration-disclosure { margin-top: 14px; border-top: 1px solid #2a282f; color: #a7a1b0; font-size: 10px; }
+.runtime-technical-details summary, .settings-migration-disclosure > summary { padding: 13px 0 4px; color: #c8bddf; cursor: pointer; font-weight: 600; list-style-position: inside; }
+.runtime-technical-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.runtime-technical-grid > div { display: grid; min-width: 0; gap: 5px; padding: 9px; border: 1px solid #2e2b35; border-radius: 6px; background: #15141a; }
+.runtime-technical-grid code { overflow-wrap: anywhere; color: #b6afc2; font: 9px/1.5 "Cascadia Code", Consolas, monospace; }
+.settings-migration-disclosure > .settings-panel { margin-top: 10px; }
+.active-engine-status { padding-top: 14px; border-top: 1px solid #2a282f; }
+.runtime-provision-row { margin-bottom: 6px; }
 
 .storage-setting-row > button,
 .settings-primary-button {
@@ -381,38 +518,16 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .storage-setting-row:has(.storage-setting-icon) { grid-template-columns: minmax(0, 1fr); }
+
   .storage-setting-row > button {
-    grid-column: 1;
+    grid-column: 1 / -1;
     justify-self: start;
   }
+  .storage-setting-icon { display: none; }
+  .civitai-key-form > div { flex-direction: column; }
 }
 
-.settings-section-nav {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin: 0 0 18px;
-}
-
-.settings-section-nav a {
-  display: grid;
-  gap: 5px;
-  padding: 12px 14px;
-  border: 1px solid #343044;
-  border-radius: 9px;
-  background: #14131c;
-  color: #e1def0;
-  text-decoration: none;
-  transition: border-color 150ms ease, background 150ms ease;
-}
-
-.settings-section-nav a:hover {
-  border-color: #806ce0;
-  background: #1b1928;
-}
-
-.settings-section-nav strong { font-size: 11px; }
-.settings-section-nav span { color: #9793a8; font-size: 9px; }
 .settings-panel { scroll-margin-top: 18px; }
 .settings-panel-heading > div > span { color: #a994ff; }
 .storage-setting-icon { border-color: #443a67; background: #211d31; color: #b8a8ff; }
@@ -465,10 +580,11 @@
 .engine-preference-options strong { font-size: 10px; }
 .engine-preference-options span { color: #9691a2; font-size: 9px; line-height: 1.5; }
 
-@media (max-width: 760px) {
-  .settings-section-nav { grid-template-columns: 1fr; }
-}
-
 @media (max-width: 700px) {
   .engine-preference-options { grid-template-columns: 1fr; }
+  .settings-tabs { gap: 15px; overflow-x: auto; }
+  .settings-tabs button { font-size: 10px; }
+  .help-faq-item summary { align-items: flex-start; flex-direction: column; gap: 7px; }
+  .runtime-metric-grid { grid-template-columns: 1fr; }
+  .runtime-technical-grid { grid-template-columns: 1fr; }
 }

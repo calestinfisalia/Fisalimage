@@ -4,7 +4,10 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getVersion } from "@tauri-apps/api/app";
 import appIcon from "../src-tauri/icons/icon.png";
 import { GeneratePage } from "./features/generation/GeneratePage";
-import type { GenerationSystem, InputImageAsset } from "./features/generation/GeneratePage";
+import type {
+  GenerationPromptDraft,
+  GenerationSystem,
+} from "./features/generation/GeneratePage";
 import { ModelLibrary } from "./features/models/ModelLibrary";
 import { ModelHub } from "./features/hub/ModelHub";
 import { SettingsPage } from "./features/settings/SettingsPage";
@@ -303,7 +306,7 @@ function StudioApp() {
   const setConnection = useBackendStore((state) => state.setConnection);
   const [activePage, setActivePage] = useState<StudioPage>("Generate");
   const [systemStatus, setSystemStatus] = useState<GenerationSystem | null>(null);
-  const [promptDraft, setPromptDraft] = useState<{ prompt: string; negativePrompt: string; inputImage?: InputImageAsset } | null>(null);
+  const [promptDraft, setPromptDraft] = useState<GenerationPromptDraft | null>(null);
   const [hardwareExpanded, setHardwareExpanded] = useState(false);
   const [modelLibraryRevision, setModelLibraryRevision] = useState(0);
   const [showRuntimePrompt, setShowRuntimePrompt] = useState(false);
@@ -770,6 +773,47 @@ function StudioApp() {
               active={activePage === "Gallery"}
               baseUrl={baseUrl}
               backendReady={phase === "connected"}
+              onUsePrompt={(job) => {
+                const inputImage = job.input_image_asset_id
+                  ? {
+                      asset_id: job.input_image_asset_id,
+                      filename: job.input_image_filename ?? "generation-input.png",
+                      width: job.input_image_width ?? job.width,
+                      height: job.input_image_height ?? job.height,
+                      sha256: job.input_image_sha256 ?? "",
+                      path: "",
+                    }
+                  : undefined;
+                setPromptDraft({
+                  prompt: job.prompt,
+                  negativePrompt: job.negative_prompt,
+                  inputImage,
+                  settings: {
+                    modelId: String(job.model_id),
+                    width: String(job.width),
+                    height: String(job.height),
+                    memoryProfile: job.memory_profile,
+                    steps: String(job.steps),
+                    batchSize: String(job.batch_size),
+                    guidanceScale: String(job.guidance_scale),
+                    randomSeed: false,
+                    seed: String(job.seed),
+                    scheduler: job.scheduler,
+                    selectedVaeId:
+                      job.vae.mode === "external" && job.vae.model_id !== null
+                        ? String(job.vae.model_id)
+                        : "",
+                    selectedLoras: job.loras.map(({ model_id, weight }) => ({ model_id, weight })),
+                    selectedEmbeddings: job.embeddings.map(({ model_id, enabled }) => ({ model_id, enabled })),
+                    generationMode: job.generation_mode,
+                    denoisingStrength: String(job.denoising_strength),
+                    imageAspectRatio: "source",
+                    imageLongEdge: String(Math.max(job.width, job.height)),
+                    maskImageAssetId: job.mask_image_asset_id ?? null,
+                  },
+                });
+                setActivePage("Generate");
+              }}
               onRefineImage={(inputImage, prompt, negativePrompt) => {
                 setPromptDraft({ prompt, negativePrompt, inputImage });
                 setActivePage("Generate");
