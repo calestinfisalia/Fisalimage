@@ -457,3 +457,12 @@ configured; code signing and release hosting are not configured.
 Generation queue and batch execution tests use a fake inference engine; real
 RTX 5060 execution through the Queue desktop page remains a separate
 hardware-validation step.
+
+## License and security
+
+Fisalimage's original project code is licensed under the GNU General Public
+License, version 3 or (at your option) any later version. See [LICENSE](LICENSE)
+for the complete license text and [COPYRIGHT_AND_COPYLEFT.md](COPYRIGHT_AND_COPYLEFT.md)
+for scope and third-party material notes. Security issues should be reported
+privately as described in [SECURITY.md](SECURITY.md). Contributions are covered
+by [CONTRIBUTING.md](CONTRIBUTING.md).
